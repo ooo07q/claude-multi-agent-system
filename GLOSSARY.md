@@ -33,7 +33,7 @@ _Avoid_: repo（指版本庫時才用 repo）
 放在專案資料夾內、只屬於該專案的專家與分工。
 
 **主 agent 檔**：
-讓主 session 以主 agent 身分啟動的 agent 定義檔。prompt 留空，只寫 `tools`；團隊名單就寫在其中的委派清單。全域層和專案層各有一份，名稱相同，專案那份覆蓋全域那份。
+讓主 session 以主 agent 身分啟動的 agent 定義檔。prompt 留空，只寫 `tools`；團隊名單就寫在其中的委派清單。全域層和專案層各有一份，名稱相同，專案那份覆蓋全域那份。檔名固定為 `main.md`（`name: main`），2026-12-14 使用者決定。
 _Avoid_: orchestrator 檔, lead 檔
 
 **通用專家**：

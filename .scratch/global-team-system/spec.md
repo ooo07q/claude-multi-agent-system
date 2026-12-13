@@ -69,7 +69,7 @@ Status: ready-for-agent
 
   ```yaml
   ---
-  name: <固定名稱>
+  name: main
   description: <一句話>
   tools: Read, Edit, Write, Bash, Skill, ToolSearch, …, Agent(<團隊專家>, general-purpose)
   ---
@@ -86,7 +86,7 @@ Status: ready-for-agent
 - 內建的 Explore、Plan 也受委派清單限制，要用就必須列出。
 - 完整清單維護在一個地方，全域與專案的主 agent 檔都照它產生，避免兩邊漂移。
 
-**啟動方式**：全域使用者設定的 `agent` 指向主 agent 檔的固定名稱（已實測有效），`--agent` 可以臨時覆蓋。
+**啟動方式**：全域使用者設定的 `agent` 指向主 agent 檔的固定名稱 `main`（已實測有效），`--agent` 可以臨時覆蓋。
 
 **全域層**（ADR 0003）
 
