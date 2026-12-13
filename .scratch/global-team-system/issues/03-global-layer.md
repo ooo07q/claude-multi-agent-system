@@ -4,13 +4,13 @@
 
 **Blocked by:** 02（完整工具清單，從這份清單產生主 agent 檔）
 
-**Status:** ready-for-human
+**Status:** resolved
 
 - [x] 全域主 agent 檔由 02 的工具清單產生，委派清單是三位通用專家加 Explore、Plan、general-purpose、web-fetch
 - [x] 三位通用專家的定義檔各寫明範圍、最小工具、預設 model
 - [x] 使用者確認後，全域使用者設定的 `agent` 指向主 agent 檔的名稱，原設定已備份
 - [x] 檢查器驗證「沒有團隊的專案退回全域預設」
-- [ ] 在一般資料夾開新 session，對話方式和原本一樣，jev 系列 hook 照常運作
+- [x] 在一般資料夾開新 session，對話方式和原本一樣，jev 系列 hook 照常運作
 
 ## Comments
 
@@ -33,4 +33,4 @@
 
 - **唯讀改成真的鎖住寫入**：hook 放行的指令現在包進 macOS `sandbox-exec` 執行，只能寫暫存資料夾和工具快取。實測：暫時的使用者層專家帶著 reviewer 的 hook 跑 `npm test`，測試裡的程式寫檔被 `EPERM` 擋下，檔案沒有建立；team-check 自己的 32 個測試在沙盒裡全部通過。Rust build 輸出、Python bytecode、pytest 快取改寫到暫存區；其他寫進專案的測試會 `EPERM`，reviewer 的 prompt 要它回報成「跑不了」。
 - **`claude-code-guide` 已在互動 session 驗證**：用 `expect` 開一個真的互動 session（狀態列顯示 `@main`），請它派 `claude-code-guide`，派得出去並回 ok。
-- 剩下互動 session「對話方式和原本一樣」仍要使用者自己確認。
+- 2026-12-14 使用者在 Inspo 專案的互動 session 確認：狀態列顯示 `main`，對話方式和原本一樣。03 完成。
