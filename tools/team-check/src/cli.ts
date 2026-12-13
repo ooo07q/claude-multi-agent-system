@@ -23,6 +23,7 @@ import { parseToolList, TOOL_LIST_PATH } from "./main-agent-file.ts";
 import { withTemporaryFiles, type TemporaryFile } from "./temporary-files.ts";
 
 const USAGE = `Usage: team-check <project-dir> [options]
+       team-check --fallback a,b
 
   --allow a,b         experts that must be delegatable
   --deny  c,Explore   experts that must be blocked
@@ -37,6 +38,10 @@ const USAGE = `Usage: team-check <project-dir> [options]
                       has, and ToolSearch loads the tools jev-tools-filter hides and the
                       MCP servers it holds. Also lists tool-list entries -p cannot see.
   --skill a,b         these skills launch through the Skill tool (e.g. jev-effort-low)
+  --fallback a,b      a folder without a team falls back to the global main agent: in a new
+                      empty folder, launched without --agent (so the "agent" user setting
+                      decides), these experts delegate and the built-in "statusline-setup"
+                      is blocked. Needs no project dir when it is the only check.
   --claude PATH       claude binary (default: claude)
 
 Each check is one Haiku run capped at 2 turns.
@@ -45,13 +50,17 @@ Exit code: 0 all passed, 1 some check failed, 2 usage or setup error.`;
 const CLAUDE_HOME = join(homedir(), ".claude");
 const RESTORE_JOURNAL = join(import.meta.dirname, "..", ".restore-journal.json");
 const SENTINEL = "team-check-global-sentinel";
+// A built-in agent every plain session has but the global main agent does not list,
+// so it is blocked only when the global main agent is really active.
+const UNLISTED_BUILTIN_AGENT = "statusline-setup";
 const MAX_TURNS = "2";
 const CONCURRENCY = 4;
 
 type Launch = "flag" | "user-settings";
 
 type Options = {
-  project: string;
+  /** Absent only when --fallback is the only check. */
+  project?: string;
   allow: string[];
   deny: string[];
   launch: Launch;
@@ -61,6 +70,7 @@ type Options = {
   overrideProbe: boolean;
   tools: boolean;
   skills: string[];
+  fallback: string[];
 };
 
 type Check = { label: string; subject: string; run: () => Promise<CheckResult> };
@@ -89,16 +99,17 @@ function parseOptions(argv: string[]): Options | "help" {
       "override-probe": { type: "boolean", default: false },
       tools: { type: "boolean", default: false },
       skill: { type: "string" },
+      fallback: { type: "string" },
       claude: { type: "string", default: "claude" },
       help: { type: "boolean", short: "h", default: false },
     },
   });
   if (values.help) return "help";
-  if (positionals.length !== 1) throw new UsageError("expected exactly one project directory");
+  if (positionals.length > 1) throw new UsageError("expected at most one project directory");
   const launch = values.launch;
   if (launch !== "flag" && launch !== "user-settings") throw new UsageError(`unknown --launch ${launch}`);
   const options: Options = {
-    project: resolve(positionals[0]!),
+    project: positionals[0] === undefined ? undefined : resolve(positionals[0]),
     allow: commaList(values.allow),
     deny: commaList(values.deny),
     launch,
@@ -107,13 +118,17 @@ function parseOptions(argv: string[]): Options | "help" {
     overrideProbe: values["override-probe"],
     tools: values.tools,
     skills: commaList(values.skill),
+    fallback: commaList(values.fallback),
   };
   if ((options.overrideProbe || launch === "user-settings") && !options.agent) {
     throw new UsageError("--override-probe and --launch user-settings require --agent");
   }
-  if (!options.allow.length && !options.deny.length && !options.overrideProbe && !options.tools && !options.skills.length) {
-    throw new UsageError("nothing to check: pass --allow, --deny, --override-probe, --tools or --skill");
+  if (!options.allow.length && !options.deny.length && !options.overrideProbe && !options.tools && !options.skills.length && !options.fallback.length) {
+    throw new UsageError("nothing to check: pass --allow, --deny, --override-probe, --tools, --skill or --fallback");
   }
+  const needsProject =
+    options.allow.length || options.deny.length || options.overrideProbe || options.tools || options.skills.length;
+  if (needsProject && !options.project) throw new UsageError("expected a project directory");
   return options;
 }
 
@@ -253,16 +268,25 @@ async function main(argv: string[]): Promise<number> {
     console.log(USAGE);
     return 0;
   }
-  const { project, agent } = options;
+  const { agent } = options;
+  // parseOptions guarantees a project for every check that runs in one.
+  const project = options.project ?? "";
 
   const agentFlag = options.launch === "flag" ? agent : undefined;
   const main: Launcher = { agentFlag };
   const run = (cwd: string, launcher: Launcher, prompt: string) => runClaude(options.claude, cwd, launcher, prompt);
-  const delegation = (label: string, expert: string, expectation: Expectation, cwd: string): Check => ({
+  const delegation = (label: string, expert: string, expectation: Expectation, cwd: string, launcher = main): Check => ({
     label,
     subject: expert,
-    run: async () => judgeDelegation(await run(cwd, main, delegationPrompt(expert)), expert, expectation),
+    run: async () => judgeDelegation(await run(cwd, launcher, delegationPrompt(expert)), expert, expectation),
   });
+  // Empty folders made for this run, removed at the end.
+  const emptyFolders: string[] = [];
+  const emptyFolder = (prefix: string) => {
+    const dir = mkdtempSync(join(tmpdir(), prefix));
+    emptyFolders.push(dir);
+    return dir;
+  };
 
   const checks: Check[] = [
     ...options.allow.map((expert) => delegation("on allowlist, delegates", expert, "allowed", project)),
@@ -273,12 +297,23 @@ async function main(argv: string[]): Promise<number> {
       run: async () => judgeSkill(await run(project, main, skillPrompt(skill)), skill),
     })),
   ];
+  if (options.fallback.length) {
+    // A folder without a team, launched with no --agent: only the global main agent
+    // named by the "agent" user setting can apply.
+    const teamless = emptyFolder("team-check-teamless-");
+    const byUserSetting: Launcher = {};
+    checks.push(
+      ...options.fallback.map((expert) =>
+        delegation("teamless folder, global expert delegates", expert, "allowed", teamless, byUserSetting),
+      ),
+      delegation("teamless folder, off global list, blocked", UNLISTED_BUILTIN_AGENT, "blocked", teamless, byUserSetting),
+    );
+  }
   const temporary: TemporaryFile[] = [];
   // The control project has no main agent file of its own, so the global one must apply.
   // Without it, a blocked sentinel could also mean the global file was never read.
-  let controlProject: string | undefined;
   if (options.overrideProbe && agent) {
-    controlProject = mkdtempSync(join(tmpdir(), "team-check-control-"));
+    const controlProject = emptyFolder("team-check-control-");
     temporary.push(...overrideProbeFiles(agent));
     checks.push(
       delegation("project main agent overrides global", SENTINEL, "blocked", project),
@@ -305,10 +340,10 @@ async function main(argv: string[]): Promise<number> {
       { journal: RESTORE_JOURNAL },
     );
   } finally {
-    if (controlProject) rmSync(controlProject, { recursive: true, force: true });
+    for (const dir of emptyFolders) rmSync(dir, { recursive: true, force: true });
   }
 
-  console.log(`team-check ${project}${agent ? ` (agent ${agent}, launch ${options.launch})` : ""}`);
+  console.log(`team-check ${options.project ?? "(no project)"}${agent ? ` (agent ${agent}, launch ${options.launch})` : ""}`);
   checks.forEach((check, i) => {
     const r = results[i]!;
     console.log(`${r.pass ? "PASS" : "FAIL"}  ${check.label}: ${check.subject}  — ${r.detail}`);

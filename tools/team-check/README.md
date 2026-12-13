@@ -15,6 +15,7 @@ node src/cli.ts <專案資料夾> --agent lead --allow alpha --deny beta,Explore
 | `--launch user-settings` | 改成暫時在 `~/.claude/settings.json` 設 `agent` 來啟動，不傳 `--agent` |
 | `--tools` | 工具沒有漏列：在同一個專案用 `--settings '{"agent":""}'` 跑一次沒有主 agent 的基準 session，主 agent 的 init 工具清單必須包含基準的每一個工具。另外檢查 ToolSearch 載得到 jev-tools-filter 藏起來的內建工具，以及它 hold 住的每個 MCP server（基準 session 裡狀態是 `disabled` 的 server；使用者自己關掉的 server 也算在內，會判定失敗）。工具清單裡 `-p` 看不到的項目會列在 `NOTE`，要人工對照拼字 |
 | `--skill jev-effort-low` | 這些 skill 能透過 `Skill` 工具叫得起來 |
+| `--fallback a,b` | 沒有團隊的資料夾退回全域預設：在新建的空資料夾、不傳 `--agent`（由使用者設定的 `agent` 決定），這些專家都派得出去，清單外的內建 `statusline-setup` 被擋。清單由呼叫的人給，不從 `main.md` 讀，所以 `main.md` 漏了專家會被抓到。只用 `--fallback` 時不必給專案資料夾 |
 
 全部通過時 exit 0，有任一項失敗時 exit 1，用法或設定有錯時 exit 2。
 
@@ -29,11 +30,11 @@ node src/cli.ts <專案資料夾> --agent lead --allow alpha --deny beta,Explore
 主 agent 需要的完整工具清單只有一份：`main-agent-tools.txt`。全域和專案的主 agent 檔都從它產生，prompt 一律留空（ADR 0002）：
 
 ```sh
-node src/generate-main.ts --delegates writer,researcher,Explore,Plan --out ~/.claude/agents/main.md
+node src/generate-main.ts --delegates writer,researcher,reviewer,Explore,Plan --out ~/.claude/agents/main.md
 node src/cli.ts <專案資料夾> --agent main --tools --skill jev-effort-low
 ```
 
-`--delegates` 會加進清單裡的 `Agent(general-purpose, web-fetch)`。產生的檔案不要手改，改清單後重新產生。
+`--delegates` 會加進清單裡的 `Agent(general-purpose, web-fetch)`。產生的檔案不要手改，改清單後重新產生。全域層的安裝方式見 `global/README.md`。
 
 ### Claude Code 新增工具時
 
