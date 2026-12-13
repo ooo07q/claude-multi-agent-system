@@ -71,7 +71,7 @@ Status: ready-for-agent
   ---
   name: main
   description: <一句話>
-  tools: Read, Edit, Write, Bash, Skill, ToolSearch, …, Agent(<團隊專家>, general-purpose)
+  tools: Read, Edit, Write, Bash, Skill, ToolSearch, …, Agent(<團隊專家>, general-purpose, web-fetch)
   ---
   ```
 
@@ -82,7 +82,7 @@ Status: ready-for-agent
   - `ToolSearch`（jev-tools-filter 依賴它）；
   - 網路工具；
   - 使用者在用的 MCP server；
-  - `Agent(...)`，列出團隊專家和 general-purpose。
+  - `Agent(...)`，列出團隊專家、general-purpose 和 web-fetch（主 session 沒有 `WebFetch`，讀網頁交給 web-fetch；2026-12-14 使用者決定）。
 - 內建的 Explore、Plan 也受委派清單限制，要用就必須列出。
 - 完整清單維護在一個地方，全域與專案的主 agent 檔都照它產生，避免兩邊漂移。
 
@@ -90,7 +90,7 @@ Status: ready-for-agent
 
 **全域層**（ADR 0003）
 
-- **全域主 agent 檔**：委派清單只有通用專家、Explore、Plan、general-purpose。
+- **全域主 agent 檔**：委派清單只有通用專家、Explore、Plan、general-purpose、web-fetch。
 - **通用專家**三位：寫作、研究、審查。
 - **全域 CLAUDE.md 的分派規則**：
   - 判斷依據：工作需要讀進哪些 context、會改到哪些檔案。有先後順序、共用大量 context 的工作不拆。

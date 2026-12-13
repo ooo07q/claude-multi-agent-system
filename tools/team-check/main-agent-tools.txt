@@ -48,5 +48,6 @@ mcp__easel, mcp__easel__chart
 
 # Delegates every main agent file gets: general-purpose is the fallback (ADR 0004)
 # and can also fetch pages; web-fetch is the lighter agent built for reading pages.
-# Keeping web-fetch here is pending the user's decision (ticket 03).
+# Kept by the user's decision, 2026-12-14 (ADR 0003; measurement in
+# prototypes/agent-allowlist round 5).
 Agent(general-purpose, web-fetch)
