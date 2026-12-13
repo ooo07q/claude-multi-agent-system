@@ -43,8 +43,7 @@
 
 ## 待驗證
 
-- `tools` 能不能用 server 層級的寫法放行整個 MCP server，例如 `mcp__rea`。
-- 主 agent 檔要不要列出 `ToolSearch`：jev-tools-filter 會把部分工具改成透過 ToolSearch 才載入。
+兩項都已在第四輪驗證，見下方。
 
 ## 第三輪（2026-12-13）：專案同名主 agent 檔覆蓋全域那份
 
@@ -68,3 +67,25 @@
 檢查器現在每次跑 `--override-probe` 都會自動做 B 這組對照，並且全程只用 Haiku：委派時帶 `model: "haiku"`。
 
 **還原**：測試前 `~/.claude/agents/` 不存在。每輪測完，檢查器都刪掉暫放的檔和它建立的資料夾，並把 `~/.claude/settings.json` 寫回備份的原始 bytes。另外用測試前複製的備份跑 `cmp` 獨立確認：設定檔完全一致，`~/.claude/agents/` 也已不存在。
+
+## 第四輪（2026-12-14）：MCP server 層級放行、ToolSearch、工具清單
+
+Claude Code 2.1.332，`claude -p --model haiku --output-format stream-json --verbose`。agent 檔放在測試專案的 `.claude/agents/`，用 `--agent` 啟動，看 init event 的工具清單和 ToolSearch 的回傳。
+
+| `tools` | 結果 |
+| --- | --- |
+| `Read, mcp__claude_ai_Claude_Docs` | server 的 8 個工具全部出現 |
+| `Read, mcp__claude_ai_Claude_Docs__*` | 同上 |
+| `Read, NoSuchTool, AskUserQuestion, Artifact` | 只剩 `Read`，不認得的名字直接略過，不報錯 |
+| `Read, ToolSearch, Workflow, ListAgents, mcp__rea` | ToolSearch 載得到 `Workflow`、`ListAgents`，也載得到被 hold 住的 rea 的工具（`+rea strings` 回傳 `mcp__rea__search_strings` 等） |
+| `Read, ToolSearch` | 同樣的 ToolSearch 指令，模型回報手上沒有 ToolSearch，一次都沒呼叫 |
+
+**結論**：
+
+1. **server 層級放行成立**：`mcp__<server>` 會放行整個 MCP server，server 日後新增的工具也包含在內，所以清單寫 server 名稱就好，不必逐一列工具。`mcp__<server>__*` 效果相同。jev-tools-filter hold 住的 rea 也一樣：只要列了 `mcp__rea`，ToolSearch 就載得到。
+2. **ToolSearch 只找得到 `tools` 有列的工具**。沒有可延後載入的工具時，模型連 ToolSearch 都拿不到。所以 jev-tools-filter 藏起來的六個工具都要列出來，`ToolSearch` 本身也要列。
+3. **拼錯的名字不會報錯**，只會讓那個工具消失。檢查器只認得 `claude -p` 看得到的工具，所以只有對話時才有的工具（`AskUserQuestion`、plan mode、`Artifact` 等）要人工對照拼字。
+4. **`--settings '{"agent":""}'` 會取消已設定的 `agent`**，不論設定寫在專案還是使用者層。檢查器就用這個方法，在同一個專案跑一次沒有主 agent 的基準 session。
+5. 這個版本沒有 `Glob`、`Grep`、`WebFetch`：搜尋靠 Bash，讀網頁靠內建的 `web-fetch` 專家。所以主 agent 檔的 `Agent(...)` 一定要列 `web-fetch`。
+
+工具清單和產生器在 `tools/team-check/`，`--tools`、`--skill` 檢查的用法見它的 README。拿產生的 `main.md` 實測：8 項全部通過（34 個基準工具都在、ToolSearch 載得到 4 個被藏的內建工具和 rea、jev-effort-low 和 jev-effort-high 叫得起來、alpha 和 web-fetch 派得出去、beta 被擋）。其中一次執行，claude.ai Claude Docs 在主 agent 那邊沒連上，8 個工具跟著消失；之後連跑四次都正常。檢查器現在遇到這種情況會判定 inconclusive，請你重跑，而不是回報清單漏列。拿這個資料夾的 `lead.md` 當反例，4 項全部失敗。

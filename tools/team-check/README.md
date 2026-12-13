@@ -13,6 +13,8 @@ node src/cli.ts <專案資料夾> --agent lead --allow alpha --deny beta,Explore
 | `--deny c,Explore` | 清單外的專家被擋 |
 | `--override-probe` | 專案的同名主 agent 檔覆蓋全域那份。暫時在 `~/.claude/agents/` 放同名主 agent 檔和一位哨兵專家：在專案裡，哨兵必須被擋；另外在一個沒有主 agent 檔的空專案跑一次對照，哨兵必須派得出去，用來證明全域檔確實有被讀到。需要 `--agent` |
 | `--launch user-settings` | 改成暫時在 `~/.claude/settings.json` 設 `agent` 來啟動，不傳 `--agent` |
+| `--tools` | 工具沒有漏列：在同一個專案用 `--settings '{"agent":""}'` 跑一次沒有主 agent 的基準 session，主 agent 的 init 工具清單必須包含基準的每一個工具。另外檢查 ToolSearch 載得到 jev-tools-filter 藏起來的內建工具，以及它 hold 住的每個 MCP server（基準 session 裡狀態是 `disabled` 的 server；使用者自己關掉的 server 也算在內，會判定失敗）。工具清單裡 `-p` 看不到的項目會列在 `NOTE`，要人工對照拼字 |
+| `--skill jev-effort-low` | 這些 skill 能透過 `Skill` 工具叫得起來 |
 
 全部通過時 exit 0，有任一項失敗時 exit 1，用法或設定有錯時 exit 2。
 
@@ -21,5 +23,24 @@ node src/cli.ts <專案資料夾> --agent lead --allow alpha --deny beta,Explore
 **還原 `~/.claude`**：改動任何檔案前，檢查器先把原始狀態寫進 `.restore-journal.json`（已加入 gitignore）。正常結束、出錯，或收到 Ctrl-C、SIGTERM、SIGHUP 時，都會逐 byte 還原並確認。如果行程被強制終止（SIGKILL、斷電），下一次執行會先依 journal 還原。journal 的所有者行程還活著時，新的執行會拒絕啟動。執行期間，其他正在跑的 Claude Code session 也會看到這些暫放的檔。
 
 在主 agent 沒有嘗試委派的情況下，檢查判定為失敗（inconclusive），不會當成「被擋」而通過。
+
+## 主 agent 檔與工具清單
+
+主 agent 需要的完整工具清單只有一份：`main-agent-tools.txt`。全域和專案的主 agent 檔都從它產生，prompt 一律留空（ADR 0002）：
+
+```sh
+node src/generate-main.ts --delegates writer,researcher,Explore,Plan --out ~/.claude/agents/main.md
+node src/cli.ts <專案資料夾> --agent main --tools --skill jev-effort-low
+```
+
+`--delegates` 會加進清單裡的 `Agent(general-purpose, web-fetch)`。產生的檔案不要手改，改清單後重新產生。
+
+### Claude Code 新增工具時
+
+1. 跑 `node src/cli.ts <任一專案> --agent main --tools`。新工具如果 `-p` 看得到，`tool coverage` 那項會失敗，並列出少了哪個工具。
+2. 把工具名稱照原樣（大小寫也要一樣）加進 `main-agent-tools.txt` 適合的段落。MCP server 寫 `mcp__<server>` 就好，server 自己新增的工具會自動放行。
+3. 只有對話時才有的工具（例如 `AskUserQuestion`）`-p` 看不到，檢查器抓不到漏列。看到新工具時，從互動 session 的工具清單照抄名稱，加進「Chat-only」段落。拼錯的名字不會報錯，只會讓那個工具消失。
+4. 如果 jev-tools-filter 的 `DEFER` 清單（它的 `hooks/register.ts`）有變，同步更新 `src/cli.ts` 的 `DEFERRED_BY_FILTER`。
+5. 重新產生每一份主 agent 檔，再跑一次檢查器。
 
 開發：`npm test`、`npm run typecheck`。實測紀錄在 `prototypes/agent-allowlist/README.md`。

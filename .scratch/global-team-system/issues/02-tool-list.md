@@ -4,12 +4,20 @@
 
 **Blocked by:** 01（團隊檢查器，加上實測同名覆蓋）
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] 工具清單只有一份來源，可以產生指定委派清單的主 agent 檔
-- [ ] 產生的主 agent 檔 prompt 為空
-- [ ] 檢查器驗證工具清單涵蓋檔案讀寫與搜尋、Bash、Skill、ToolSearch、網路工具、使用者在用的 MCP server
-- [ ] 檢查器驗證 jev-effort skill 叫得起來
-- [ ] 檢查器驗證被藏起來的工具能透過 ToolSearch 載入
-- [ ] MCP server 層級放行的結論記進 prototype 紀錄
-- [ ] 說明 Claude Code 新增工具時要改哪裡
+- [x] 工具清單只有一份來源，可以產生指定委派清單的主 agent 檔
+- [x] 產生的主 agent 檔 prompt 為空
+- [x] 檢查器驗證工具清單涵蓋檔案讀寫與搜尋、Bash、Skill、ToolSearch、網路工具、使用者在用的 MCP server
+- [x] 檢查器驗證 jev-effort skill 叫得起來
+- [x] 檢查器驗證被藏起來的工具能透過 ToolSearch 載入
+- [x] MCP server 層級放行的結論記進 prototype 紀錄
+- [x] 說明 Claude Code 新增工具時要改哪裡
+
+## Comments
+
+2026-12-14：完成。工具清單在 `tools/team-check/main-agent-tools.txt`，用 `src/generate-main.ts` 產生主 agent 檔（prompt 留空，`Agent(...)` 固定含 general-purpose、web-fetch）。檢查器新增 `--tools`、`--skill`，用法和「Claude Code 新增工具時要改哪裡」見 `tools/team-check/README.md`。
+
+- server 層級放行成立：`mcp__<server>` 放行整個 server，也包含 jev-tools-filter hold 住的 rea。紀錄在 `prototypes/agent-allowlist/README.md` 第四輪。
+- 這個版本沒有 `WebFetch`，讀網頁要靠 `web-fetch` 專家，所以產生器預設把它加進 `Agent(...)`。spec 和 ADR 0003 的全域委派清單還沒有它，第 03 張要由使用者決定是否照這樣做。
+- 限制：只有對話時才有的工具（`AskUserQuestion`、plan mode、`Artifact` 等）在 `-p` 看不到，檢查器驗不到，只會在 `NOTE` 列出來，要人工對照拼字。2026-12-14 已對照過一次互動 session 的工具清單，只有 `SendFeedback` 不在裡面。它的拼字取自 jev-tools-filter 的 `DEFER` 清單。easel 的 `mcp__easel` 寫法是否有效沒有驗證，所以另外列了確切名稱 `mcp__easel__chart`。

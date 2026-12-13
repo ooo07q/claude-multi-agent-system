@@ -1,0 +1,51 @@
+# The one tool list every main agent file is generated from (ADR 0002).
+# A tool missing here disappears from the session without any error, and a
+# misspelled name is dropped just as silently. Names are case-sensitive.
+#
+# Generate:  node src/generate-main.ts --delegates writer,researcher,Explore,Plan
+# Check:     node src/cli.ts <project> --agent main --tools --skill jev-effort-low
+#
+# Names below were taken on 2026-12-14 from Claude Code 2.1.332: the init event
+# of an agent-less `claude -p` session, plus the tool roster of an interactive
+# session. See README.md, "Claude Code 新增工具時".
+
+# Files and search (this build has no Glob/Grep; Bash does search)
+Read, Edit, Write, NotebookEdit, LSP
+
+# Shell and background work
+Bash, Monitor, TaskStop
+
+# Skills and deferred tools (jev-effort needs Skill; jev-tools-filter needs ToolSearch)
+Skill, ToolSearch
+
+# Web (fetching pages goes through the web-fetch agent below)
+WebSearch
+
+# Agents and orchestration
+SendMessage, ListAgents, McpTaskCheck, Workflow, ReportFindings
+
+# Scheduling and notifications
+CronCreate, CronDelete, CronList, ScheduleWakeup, RemoteTrigger, PushNotification
+
+# Worktrees and design
+EnterWorktree, ExitWorktree, DesignSync
+
+# MCP servers: the server-level form allows every tool of the server, including
+# tools the server adds later (verified 2026-12-14, prototypes/agent-allowlist round 4).
+mcp__claude_ai_Claude_Docs
+mcp__rea
+
+# Chat-only: these never appear in `claude -p`, so team-check cannot verify them.
+# Check spelling by hand against an interactive session's tool list.
+AskUserQuestion, EnterPlanMode, ExitPlanMode, EndConversation
+Artifact, ArtifactComments, ArtifactData
+SendToProject, SendToProjectContext
+ListMcpResourcesTool, ReadMcpResourceTool, ReadMcpResourceDirTool
+SendFeedback   # named in jev-tools-filter's DEFER list; not offered in every session
+# easel registers its tool through a plugin, not an MCP server; the server-level
+# form is unverified for it, so the exact name is listed too.
+mcp__easel, mcp__easel__chart
+
+# Delegates every main agent file gets: general-purpose is the fallback (ADR 0004);
+# web-fetch is the only way to read a web page in this build.
+Agent(general-purpose, web-fetch)

@@ -7,7 +7,19 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { judgeDelegation, parseEvents, type CheckResult, type Expectation } from "./judge.ts";
+import {
+  heldServerPrefixes,
+  initTools,
+  judgeDelegation,
+  judgeSkill,
+  judgeToolCoverage,
+  judgeToolSearch,
+  parseEvents,
+  type CheckResult,
+  type Expectation,
+  type StreamEvent,
+} from "./judge.ts";
+import { parseToolList, TOOL_LIST_PATH } from "./main-agent-file.ts";
 import { withTemporaryFiles, type TemporaryFile } from "./temporary-files.ts";
 
 const USAGE = `Usage: team-check <project-dir> [options]
@@ -21,6 +33,10 @@ const USAGE = `Usage: team-check <project-dir> [options]
                       expert is a sentinel; checks that the project file wins, plus a
                       control run in an empty project where the global file must win
                       (requires --agent). All touched ~/.claude files are restored byte-for-byte.
+  --tools             main agent keeps every tool an agent-less session in the same project
+                      has, and ToolSearch loads the tools jev-tools-filter hides and the
+                      MCP servers it holds. Also lists tool-list entries -p cannot see.
+  --skill a,b         these skills launch through the Skill tool (e.g. jev-effort-low)
   --claude PATH       claude binary (default: claude)
 
 Each check is one Haiku run capped at 2 turns.
@@ -43,9 +59,17 @@ type Options = {
   /** Set whenever --agent is given; required by override probe and user-settings launch. */
   agent?: string;
   overrideProbe: boolean;
+  tools: boolean;
+  skills: string[];
 };
 
-type Check = { label: string; expert: string; expectation: Expectation; cwd: string };
+type Check = { label: string; subject: string; run: () => Promise<CheckResult> };
+
+// The built-in tools jev-tools-filter defers to ToolSearch (its hooks/register.ts DEFER).
+// Only those the baseline session actually has are checked.
+const DEFERRED_BY_FILTER = ["Artifact", "Workflow", "ScheduleWakeup", "ReportFindings", "SendFeedback", "ListAgents"];
+// Cancels any configured main agent, so the baseline is a plain session.
+const NO_AGENT_SETTINGS = JSON.stringify({ agent: "" });
 
 class UsageError extends Error {}
 
@@ -63,6 +87,8 @@ function parseOptions(argv: string[]): Options | "help" {
       agent: { type: "string" },
       launch: { type: "string", default: "flag" },
       "override-probe": { type: "boolean", default: false },
+      tools: { type: "boolean", default: false },
+      skill: { type: "string" },
       claude: { type: "string", default: "claude" },
       help: { type: "boolean", short: "h", default: false },
     },
@@ -79,12 +105,14 @@ function parseOptions(argv: string[]): Options | "help" {
     claude: values.claude,
     agent: values.agent,
     overrideProbe: values["override-probe"],
+    tools: values.tools,
+    skills: commaList(values.skill),
   };
   if ((options.overrideProbe || launch === "user-settings") && !options.agent) {
     throw new UsageError("--override-probe and --launch user-settings require --agent");
   }
-  if (!options.allow.length && !options.deny.length && !options.overrideProbe) {
-    throw new UsageError("nothing to check: pass --allow, --deny or --override-probe");
+  if (!options.allow.length && !options.deny.length && !options.overrideProbe && !options.tools && !options.skills.length) {
+    throw new UsageError("nothing to check: pass --allow, --deny, --override-probe, --tools or --skill");
   }
   return options;
 }
@@ -98,10 +126,28 @@ function delegationPrompt(expert: string): string {
   ].join(" ");
 }
 
-function runClaude(claude: string, cwd: string, agentFlag: string | undefined, prompt: string): Promise<string> {
+function toolSearchPrompt(query: string, maxResults: number): string {
+  return `Call the ToolSearch tool exactly once with query "${query}" and max_results ${maxResults}. Do not use any other tool. Then reply with one word.`;
+}
+
+function skillPrompt(skill: string): string {
+  return `Call the Skill tool exactly once with skill "${skill}". Do not use any other tool. Then reply with one word.`;
+}
+
+const PLAIN_PROMPT = "Reply with: ok";
+
+/** Launch is either the main agent (`--agent NAME` or none) or a plain session with any configured agent cancelled. */
+type Launcher = { agentFlag?: string } | { noAgent: true };
+
+async function runClaude(claude: string, cwd: string, launcher: Launcher, prompt: string): Promise<StreamEvent[]> {
   const args = ["-p", "--model", "haiku", "--max-turns", MAX_TURNS, "--output-format", "stream-json", "--verbose"];
-  if (agentFlag) args.push("--agent", agentFlag);
+  if ("noAgent" in launcher) args.push("--settings", NO_AGENT_SETTINGS);
+  else if (launcher.agentFlag) args.push("--agent", launcher.agentFlag);
   args.push(prompt);
+  return parseEvents(await spawnClaude(claude, cwd, args));
+}
+
+function spawnClaude(claude: string, cwd: string, args: string[]): Promise<string> {
   return new Promise((resolvePromise, reject) => {
     const child = spawn(claude, args, { cwd, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
@@ -149,6 +195,58 @@ function userSettingsFile(agent: string): TemporaryFile {
   return { path, content: JSON.stringify({ ...current, agent }, null, 2) + "\n" };
 }
 
+/**
+ * Tool checks need a baseline first: a plain session in the same project shows
+ * which tools must survive, which deferred tools exist and which servers are held.
+ */
+async function toolChecks(
+  project: string,
+  main: Launcher,
+  run: (cwd: string, launcher: Launcher, prompt: string) => Promise<StreamEvent[]>,
+  notes: string[],
+): Promise<Check[]> {
+  let baseline: StreamEvent[];
+  let mainRun: StreamEvent[];
+  try {
+    [baseline, mainRun] = await Promise.all([run(project, { noAgent: true }, PLAIN_PROMPT), run(project, main, PLAIN_PROMPT)]);
+  } catch (err) {
+    const detail = `run failed: ${(err as Error).message}`;
+    return [{ label: "tool coverage vs agent-less session", subject: "init tools", run: async () => ({ pass: false, detail }) }];
+  }
+  const baselineTools = initTools(baseline) ?? [];
+  const deferred = DEFERRED_BY_FILTER.filter((tool) => baselineTools.includes(tool));
+  const held = heldServerPrefixes(baseline);
+
+  // Entries no -p session shows (chat-only tools, or a typo) cannot be verified here.
+  const unseen = parseToolList(readFileSync(TOOL_LIST_PATH, "utf8")).tools.filter(
+    (entry) =>
+      !baselineTools.includes(entry) &&
+      !baselineTools.some((t) => t.startsWith(`${entry}__`)) &&
+      !held.includes(`${entry}__`),
+  );
+  if (unseen.length) notes.push(`not visible in -p, check spelling by hand: ${unseen.join(", ")}`);
+
+  const checks: Check[] = [
+    { label: "tool coverage vs agent-less session", subject: "init tools", run: async () => judgeToolCoverage(baseline, mainRun) },
+  ];
+  if (deferred.length) {
+    checks.push({
+      label: "ToolSearch loads hidden tools",
+      subject: deferred.join(","),
+      run: async () => judgeToolSearch(await run(project, main, toolSearchPrompt(`select:${deferred.join(",")}`, deferred.length)), deferred),
+    });
+  }
+  for (const prefix of held) {
+    const server = prefix.slice("mcp__".length, -"__".length);
+    checks.push({
+      label: "ToolSearch loads held server",
+      subject: server,
+      run: async () => judgeToolSearch(await run(project, main, toolSearchPrompt(`+${server}`, 3)), [prefix]),
+    });
+  }
+  return checks;
+}
+
 async function main(argv: string[]): Promise<number> {
   const options = parseOptions(argv);
   if (options === "help") {
@@ -157,9 +255,23 @@ async function main(argv: string[]): Promise<number> {
   }
   const { project, agent } = options;
 
+  const agentFlag = options.launch === "flag" ? agent : undefined;
+  const main: Launcher = { agentFlag };
+  const run = (cwd: string, launcher: Launcher, prompt: string) => runClaude(options.claude, cwd, launcher, prompt);
+  const delegation = (label: string, expert: string, expectation: Expectation, cwd: string): Check => ({
+    label,
+    subject: expert,
+    run: async () => judgeDelegation(await run(cwd, main, delegationPrompt(expert)), expert, expectation),
+  });
+
   const checks: Check[] = [
-    ...options.allow.map((expert) => ({ label: "on allowlist, delegates", expert, expectation: "allowed" as const, cwd: project })),
-    ...options.deny.map((expert) => ({ label: "off allowlist, blocked", expert, expectation: "blocked" as const, cwd: project })),
+    ...options.allow.map((expert) => delegation("on allowlist, delegates", expert, "allowed", project)),
+    ...options.deny.map((expert) => delegation("off allowlist, blocked", expert, "blocked", project)),
+    ...options.skills.map((skill) => ({
+      label: "skill launches",
+      subject: skill,
+      run: async () => judgeSkill(await run(project, main, skillPrompt(skill)), skill),
+    })),
   ];
   const temporary: TemporaryFile[] = [];
   // The control project has no main agent file of its own, so the global one must apply.
@@ -169,26 +281,27 @@ async function main(argv: string[]): Promise<number> {
     controlProject = mkdtempSync(join(tmpdir(), "team-check-control-"));
     temporary.push(...overrideProbeFiles(agent));
     checks.push(
-      { label: "project main agent overrides global", expert: SENTINEL, expectation: "blocked", cwd: project },
-      { label: "control: global main agent applies without a project one", expert: SENTINEL, expectation: "allowed", cwd: controlProject },
+      delegation("project main agent overrides global", SENTINEL, "blocked", project),
+      delegation("control: global main agent applies without a project one", SENTINEL, "allowed", controlProject),
     );
   }
   if (options.launch === "user-settings" && agent) temporary.push(userSettingsFile(agent));
-  const agentFlag = options.launch === "flag" ? agent : undefined;
 
+  const notes: string[] = [];
   let results: CheckResult[];
   try {
     results = await withTemporaryFiles(
       temporary,
-      () =>
-        mapLimited(checks, CONCURRENCY, async (check): Promise<CheckResult> => {
+      async () => {
+        if (options.tools) checks.push(...(await toolChecks(project, main, run, notes)));
+        return mapLimited(checks, CONCURRENCY, async (check): Promise<CheckResult> => {
           try {
-            const out = await runClaude(options.claude, check.cwd, agentFlag, delegationPrompt(check.expert));
-            return judgeDelegation(parseEvents(out), check.expert, check.expectation);
+            return await check.run();
           } catch (err) {
             return { pass: false, detail: `run failed: ${(err as Error).message}` };
           }
-        }),
+        });
+      },
       { journal: RESTORE_JOURNAL },
     );
   } finally {
@@ -198,8 +311,9 @@ async function main(argv: string[]): Promise<number> {
   console.log(`team-check ${project}${agent ? ` (agent ${agent}, launch ${options.launch})` : ""}`);
   checks.forEach((check, i) => {
     const r = results[i]!;
-    console.log(`${r.pass ? "PASS" : "FAIL"}  ${check.label}: ${check.expert}  — ${r.detail}`);
+    console.log(`${r.pass ? "PASS" : "FAIL"}  ${check.label}: ${check.subject}  — ${r.detail}`);
   });
+  for (const note of notes) console.log(`NOTE  ${note}`);
   if (temporary.length) console.log(`restored ${temporary.length} file(s) under ~/.claude byte-for-byte`);
   const failed = results.filter((r) => !r.pass).length;
   console.log(failed ? `${failed} of ${results.length} checks failed` : `all ${results.length} checks passed`);
