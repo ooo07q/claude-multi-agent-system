@@ -15,6 +15,7 @@ import {
   judgeToolCoverage,
   judgeToolSearch,
   parseEvents,
+  retryInconclusive,
   type CheckResult,
   type Expectation,
   type StreamEvent,
@@ -40,8 +41,8 @@ const USAGE = `Usage: team-check <project-dir> [options]
   --skill a,b         these skills launch through the Skill tool (e.g. jev-effort-low)
   --fallback a,b      a folder without a team falls back to the global main agent: in a new
                       empty folder, launched without --agent (so the "agent" user setting
-                      decides), these experts delegate and the built-in "statusline-setup"
-                      is blocked. Needs no project dir when it is the only check.
+                      decides), these experts delegate, and an agent installed for the run
+                      in ~/.claude/agents/ (restored afterwards) is blocked. Needs no project dir when it is the only check.
   --claude PATH       claude binary (default: claude)
 
 Each check is one Haiku run capped at 2 turns.
@@ -50,9 +51,10 @@ Exit code: 0 all passed, 1 some check failed, 2 usage or setup error.`;
 const CLAUDE_HOME = join(homedir(), ".claude");
 const RESTORE_JOURNAL = join(import.meta.dirname, "..", ".restore-journal.json");
 const SENTINEL = "team-check-global-sentinel";
-// A built-in agent every plain session has but the global main agent does not list,
-// so it is blocked only when the global main agent is really active.
-const UNLISTED_BUILTIN_AGENT = "statusline-setup";
+// An agent the checker installs for the run and no main agent lists, so it is
+// blocked only when a main agent is really active. (Haiku will not even try to
+// call the built-in catch-all "claude" when it is off the list.)
+const UNLISTED_AGENT = "team-check-unlisted";
 const MAX_TURNS = "2";
 const CONCURRENCY = 4;
 
@@ -204,6 +206,13 @@ function overrideProbeFiles(agent: string): TemporaryFile[] {
   ];
 }
 
+function unlistedAgentFile(): TemporaryFile {
+  return {
+    path: join(CLAUDE_HOME, "agents", `${UNLISTED_AGENT}.md`),
+    content: `---\nname: ${UNLISTED_AGENT}\ndescription: team-check probe; no main agent lists it.\ntools: Read\nmodel: haiku\n---\nReply with exactly "unlisted ok" and nothing else.\n`,
+  };
+}
+
 function userSettingsFile(agent: string): TemporaryFile {
   const path = join(CLAUDE_HOME, "settings.json");
   const current = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {};
@@ -306,10 +315,10 @@ async function main(argv: string[]): Promise<number> {
       ...options.fallback.map((expert) =>
         delegation("teamless folder, global expert delegates", expert, "allowed", teamless, byUserSetting),
       ),
-      delegation("teamless folder, off global list, blocked", UNLISTED_BUILTIN_AGENT, "blocked", teamless, byUserSetting),
+      delegation("teamless folder, off global list, blocked", UNLISTED_AGENT, "blocked", teamless, byUserSetting),
     );
   }
-  const temporary: TemporaryFile[] = [];
+  const temporary: TemporaryFile[] = options.fallback.length ? [unlistedAgentFile()] : [];
   // The control project has no main agent file of its own, so the global one must apply.
   // Without it, a blocked sentinel could also mean the global file was never read.
   if (options.overrideProbe && agent) {
@@ -331,7 +340,7 @@ async function main(argv: string[]): Promise<number> {
         if (options.tools) checks.push(...(await toolChecks(project, main, run, notes)));
         return mapLimited(checks, CONCURRENCY, async (check): Promise<CheckResult> => {
           try {
-            return await check.run();
+            return await retryInconclusive(check.run);
           } catch (err) {
             return { pass: false, detail: `run failed: ${(err as Error).message}` };
           }

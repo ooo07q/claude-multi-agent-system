@@ -21,3 +21,10 @@
 - 檢查器新增 `--fallback a,b`。它在新建的空資料夾、不傳 `--agent` 的情況下執行，這七位專家都派得出去，`statusline-setup` 被擋：8/8 通過。故意列一位沒安裝的 `claude-code-guide`，結果判定失敗，證明檢查有效。應檢查的名單由呼叫的人給，不從 `main.md` 讀。
 - 在一般資料夾跑 `--tools --skill jev-effort-low,jev-effort-high`，5/5 通過。stream 裡看得到 SessionStart（rea）和 UserPromptSubmit（model-auto-switch）兩個 hook 都在主 agent 下觸發。
 - 還沒驗：互動 session 的對話方式和原本一樣（`-p` 驗不到）。另外，Haiku 偶爾不照指示委派，那一項會判定 inconclusive，重跑就好。這次約 30 次執行中出現 3 次。
+
+2026-12-14（追加）：依使用者要求修掉上面三個限制，並把兩位內建專家加進全域委派清單。
+
+- **researcher、reviewer 真的不能改檔**：兩位的專家檔加了 PreToolUse hook（`global/hooks/read_only_bash.py`，裝在 `~/.claude/hooks/`），只放行讀取和搜尋指令，reviewer 另外放行常見的測試指令。實測：把同一段 hook 放進一位暫時的使用者層專家，請它執行 `touch`，3 次都被 hook 擋下，檔案沒有建立；`grep` 照常執行。reviewer 版本也實測過，`npm test` 可以跑，`touch` 被擋。注意：專案層的專家檔要在使用者信任資料夾後，hook 才會生效（官方文件）。
+- **writer 改用 Haiku**（spec：寫稿用 Haiku）。
+- **inconclusive 自動重跑一次**：Haiku 偶爾不照指示委派，那一項會重跑，第二次的結果才算數。
+- **全域委派清單加上 `claude-code-guide`、`statusline-setup`**，萬用的 `claude` 仍然擋住。`--fallback` 原本用 `statusline-setup` 當「清單外」探針，現在改成執行期間暫放一位沒有任何主 agent 列出的探針專家。重跑結果 9/9 通過。`claude-code-guide` 只在對話時存在，`-p` 驗不到。

@@ -179,3 +179,16 @@ function resultText(block: ContentBlock): string {
   }
   return "";
 }
+
+const INCONCLUSIVE = "inconclusive:";
+
+/**
+ * Haiku sometimes ignores the instruction and never makes the call, which says
+ * nothing about the team. Such a run is retried once; a conclusive result is final.
+ */
+export async function retryInconclusive(run: () => Promise<CheckResult>): Promise<CheckResult> {
+  const first = await run();
+  if (first.pass || !first.detail.startsWith(INCONCLUSIVE)) return first;
+  const second = await run();
+  return second.detail.startsWith(INCONCLUSIVE) ? second : { ...second, detail: `${second.detail} (after one inconclusive run)` };
+}

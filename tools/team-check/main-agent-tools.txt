@@ -2,7 +2,7 @@
 # A tool missing here disappears from the session without any error, and a
 # misspelled name is dropped just as silently. Names are case-sensitive.
 #
-# Generate:  node src/generate-main.ts --delegates writer,researcher,reviewer,Explore,Plan
+# Generate:  node src/generate-main.ts --delegates writer,researcher,reviewer,Explore,Plan,claude-code-guide,statusline-setup
 # Check:     node src/cli.ts <project> --agent main --tools --skill jev-effort-low
 #
 # Names below were taken on 2026-12-14 from Claude Code 2.1.332: the init event

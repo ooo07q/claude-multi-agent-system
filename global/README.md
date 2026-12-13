@@ -2,14 +2,16 @@
 
 裝到 `~/.claude/` 的檔案（ADR 0003）。這裡是來源，改完要重新安裝。
 
-- `agents/writer.md`、`researcher.md`、`reviewer.md`：三位**通用專家**。各有最小工具，不含 `Agent`，預設 Sonnet，不設 memory。
+- `agents/writer.md`、`researcher.md`、`reviewer.md`：三位**通用專家**。各有最小工具，不含 `Agent`，不設 memory。researcher、reviewer 用 Sonnet；writer 寫稿，用 Haiku（ADR 0004）。
+- `hooks/read_only_bash.py`：researcher 和 reviewer 的 Bash 守門 hook，只放行讀取和搜尋指令（reviewer 另外放行測試指令），其他一律擋下。它防的是不小心改檔，不是沙箱：例如跑測試時，專案程式碼照樣會執行。測試：`cd global/hooks && /usr/bin/python3 -m unittest`。注意：Claude Code 只對使用者層（`~/.claude/agents/`）的專家直接套用 frontmatter hook；放在專案 `.claude/agents/` 的專家，要等使用者信任那個資料夾後 hook 才會生效，`-p` 不算信任。
 - 全域**主 agent 檔**不放在這裡，從 `tools/team-check/main-agent-tools.txt` 產生，不要手改。
 
 ## 安裝
 
 ```sh
-node tools/team-check/src/generate-main.ts --delegates writer,researcher,reviewer,Explore,Plan --out ~/.claude/agents/main.md
+node tools/team-check/src/generate-main.ts --delegates writer,researcher,reviewer,Explore,Plan,claude-code-guide,statusline-setup --out ~/.claude/agents/main.md
 cp global/agents/{writer,researcher,reviewer}.md ~/.claude/agents/
+mkdir -p ~/.claude/hooks && cp global/hooks/read_only_bash.py ~/.claude/hooks/
 ```
 
 再在 `~/.claude/settings.json` 加上 `"agent": "main"`，每個 session 就都以主 agent 啟動。改之前先備份原檔。
@@ -18,10 +20,10 @@ cp global/agents/{writer,researcher,reviewer}.md ~/.claude/agents/
 
 ```sh
 cd tools/team-check
-node src/cli.ts --fallback writer,researcher,reviewer,Explore,Plan,general-purpose,web-fetch
+node src/cli.ts --fallback writer,researcher,reviewer,Explore,Plan,statusline-setup,general-purpose,web-fetch
 node src/cli.ts <一般資料夾> --tools --skill jev-effort-low,jev-effort-high
 ```
 
 ## 復原
 
-刪掉 `settings.json` 的 `"agent": "main"`（或用安裝前的備份蓋回去），再刪掉 `~/.claude/agents/` 下的 `main.md`、`writer.md`、`researcher.md`、`reviewer.md`。臨時不用主 agent：`claude --settings '{"agent":""}'`。
+刪掉 `settings.json` 的 `"agent": "main"`（或用安裝前的備份蓋回去），再刪掉 `~/.claude/agents/` 下的 `main.md`、`writer.md`、`researcher.md`、`reviewer.md`，以及 `~/.claude/hooks/read_only_bash.py`。臨時不用主 agent：`claude --settings '{"agent":""}'`。
