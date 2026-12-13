@@ -1,0 +1,15 @@
+{
+  "name": "team-check",
+  "private": true,
+  "type": "module",
+  "bin": { "team-check": "src/cli.ts" },
+  "scripts": {
+    "check": "node src/cli.ts",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  }
+}

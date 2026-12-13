@@ -1,2 +1,4 @@
 .obsidian/
 .DS_Store
+node_modules/
+tools/team-check/.restore-journal.json
