@@ -28,3 +28,9 @@
 - **writer 改用 Haiku**（spec：寫稿用 Haiku）。
 - **inconclusive 自動重跑一次**：Haiku 偶爾不照指示委派，那一項會重跑，第二次的結果才算數。
 - **全域委派清單加上 `claude-code-guide`、`statusline-setup`**，萬用的 `claude` 仍然擋住。`--fallback` 原本用 `statusline-setup` 當「清單外」探針，現在改成執行期間暫放一位沒有任何主 agent 列出的探針專家。重跑結果 9/9 通過。`claude-code-guide` 只在對話時存在，`-p` 驗不到。
+
+2026-12-14（再追加）：
+
+- **唯讀改成真的鎖住寫入**：hook 放行的指令現在包進 macOS `sandbox-exec` 執行，只能寫暫存資料夾和工具快取。實測：暫時的使用者層專家帶著 reviewer 的 hook 跑 `npm test`，測試裡的程式寫檔被 `EPERM` 擋下，檔案沒有建立；team-check 自己的 32 個測試在沙盒裡全部通過。Rust build 輸出、Python bytecode、pytest 快取改寫到暫存區；其他寫進專案的測試會 `EPERM`，reviewer 的 prompt 要它回報成「跑不了」。
+- **`claude-code-guide` 已在互動 session 驗證**：用 `expect` 開一個真的互動 session（狀態列顯示 `@main`），請它派 `claude-code-guide`，派得出去並回 ok。
+- 剩下互動 session「對話方式和原本一樣」仍要使用者自己確認。

@@ -1,6 +1,10 @@
+import os
+import shutil
+import subprocess
+import tempfile
 import unittest
 
-from read_only_bash import judge_command
+from read_only_bash import judge_command, sandboxed
 
 
 class JudgeCommand(unittest.TestCase):
@@ -67,6 +71,40 @@ class JudgeCommand(unittest.TestCase):
             "npm run lint -- --fix",
         ]:
             self.assertIsNotNone(judge_command(command, tests=True), command)
+
+
+
+class Sandboxed(unittest.TestCase):
+    """Runs real commands through the wrapper: writes outside temp folders must fail."""
+
+    def setUp(self):
+        # A folder outside the temp folders, like a real project.
+        self.project = tempfile.mkdtemp(dir=os.path.dirname(os.path.abspath(__file__)), prefix=".sandbox-test-")
+        self.addCleanup(shutil.rmtree, self.project)
+
+    def run_wrapped(self, command):
+        return subprocess.run(sandboxed(command), shell=True, cwd=self.project, capture_output=True, text=True)
+
+    def test_reads_work(self):
+        result = self.run_wrapped("echo hello && ls")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("hello", result.stdout)
+
+    def test_writes_to_the_project_fail(self):
+        self.run_wrapped("touch made.txt; node -e \"require('fs').writeFileSync('node.txt','x')\"")
+        self.assertEqual(os.listdir(self.project), [])
+
+    def test_writes_to_temp_folders_work(self):
+        result = self.run_wrapped('f=$(mktemp) && echo ok > "$f" && cat "$f" && rm "$f"')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ok", result.stdout)
+
+    def test_build_output_goes_to_temp_folders(self):
+        result = self.run_wrapped('echo "$CARGO_TARGET_DIR|$PYTHONDONTWRITEBYTECODE|$PYTEST_ADDOPTS"')
+        target, no_bytecode, pytest_opts = result.stdout.strip().split("|")
+        self.assertTrue(target.startswith("/private/tmp/"), target)
+        self.assertEqual(no_bytecode, "1")
+        self.assertIn("no:cacheprovider", pytest_opts)
 
 
 if __name__ == "__main__":

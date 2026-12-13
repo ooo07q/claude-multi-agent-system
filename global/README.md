@@ -3,7 +3,7 @@
 裝到 `~/.claude/` 的檔案（ADR 0003）。這裡是來源，改完要重新安裝。
 
 - `agents/writer.md`、`researcher.md`、`reviewer.md`：三位**通用專家**。各有最小工具，不含 `Agent`，不設 memory。researcher、reviewer 用 Sonnet；writer 寫稿，用 Haiku（ADR 0004）。
-- `hooks/read_only_bash.py`：researcher 和 reviewer 的 Bash 守門 hook，只放行讀取和搜尋指令（reviewer 另外放行測試指令），其他一律擋下。它防的是不小心改檔，不是沙箱：例如跑測試時，專案程式碼照樣會執行。測試：`cd global/hooks && /usr/bin/python3 -m unittest`。注意：Claude Code 只對使用者層（`~/.claude/agents/`）的專家直接套用 frontmatter hook；放在專案 `.claude/agents/` 的專家，要等使用者信任那個資料夾後 hook 才會生效，`-p` 不算信任。
+- `hooks/read_only_bash.py`：researcher 和 reviewer 的 Bash 守門 hook，只放行讀取和搜尋指令（reviewer 另外放行測試指令），其他一律擋下。放行的指令會包進 macOS `sandbox-exec` 執行，只能寫暫存資料夾、`~/.npm` 和 `~/Library/Caches`，所以連測試執行的專案程式碼也改不了專案。Rust 的 build 輸出（`CARGO_TARGET_DIR`）、Python bytecode 和 pytest 快取改寫到暫存區；其他必須寫進專案的測試（例如覆蓋率報告）會出現 `EPERM`，reviewer 會回報成「跑不了」而不是測試失敗。測試：`cd global/hooks && /usr/bin/python3 -m unittest`。注意：Claude Code 只對使用者層（`~/.claude/agents/`）的專家直接套用 frontmatter hook；放在專案 `.claude/agents/` 的專家，要等使用者信任那個資料夾後 hook 才會生效，`-p` 不算信任。
 - 全域**主 agent 檔**不放在這裡，從 `tools/team-check/main-agent-tools.txt` 產生，不要手改。
 
 ## 安裝

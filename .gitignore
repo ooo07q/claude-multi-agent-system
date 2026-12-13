@@ -3,3 +3,4 @@
 node_modules/
 tools/team-check/.restore-journal.json
 __pycache__/
+global/hooks/.sandbox-test-*/
