@@ -89,3 +89,23 @@ Claude Code 2.1.332，`claude -p --model haiku --output-format stream-json --ver
 5. 這個版本的主 session 沒有 `Glob`、`Grep`、`WebFetch`：搜尋靠 Bash，讀網頁要交給子 agent。內建的 `web-fetch` 專家專門讀網頁；`general-purpose` 也能透過 ToolSearch 載入 `WebFetch`。實測時它確實呼叫了 `WebFetch`，只是 `-p` 沒辦法同意權限，所以被擋下。因此拿掉 `web-fetch`，主 agent 仍然讀得到網頁，只是要改派比較重的 `general-purpose`。
 
 工具清單和產生器在 `tools/team-check/`，`--tools`、`--skill` 檢查的用法見它的 README。拿產生的 `main.md` 實測：8 項全部通過（34 個基準工具都在、ToolSearch 載得到 4 個被藏的內建工具和 rea、jev-effort-low 和 jev-effort-high 叫得起來、alpha 和 web-fetch 派得出去、beta 被擋）。其中一次執行，claude.ai Claude Docs 在主 agent 那邊沒連上，8 個工具跟著消失；之後連跑四次都正常。檢查器現在遇到這種情況會判定 inconclusive，請你重跑，而不是回報清單漏列。拿這個資料夾的 `lead.md` 當反例，4 項全部失敗。
+
+## 第五輪（2026-12-14）：讀網頁派 web-fetch 還是 general-purpose
+
+用產生的 `main.md` 啟動主 agent，請它把「讀網頁並回答」交給 `web-fetch` 或 `general-purpose`，兩者都指定 Haiku。用 `--allowedTools WebFetch` 預先同意權限。兩個頁面各跑 3 次，下表是平均值。費用是整次執行（含主 agent）的 `total_cost_usd`。
+
+| 頁面 | 子 agent | 子 agent token | 時間 | 整次費用 | 答案 |
+| --- | --- | --- | --- | --- | --- |
+| example.com（很小） | web-fetch | 4,242 | 3.7 s | $0.00245 | 3/3 正確 |
+| example.com（很小） | general-purpose | 12,370 | 5.6 s | $0.00265 | 3/3 正確 |
+| Claude Code sub-agents 文件（長） | web-fetch | 19,581 | 9.9 s | $0.00722 | 3/3 正確 |
+| Claude Code sub-agents 文件（長） | general-purpose | 12,595 | 7.1 s | $0.00672 | 3/3 正確 |
+
+**結論**：
+
+- 兩者答案品質相同。
+- 小頁面時 web-fetch 便宜約 8%、比較快；長頁面時反而貴約 7%、比較慢。
+- general-purpose 的 token 數幾乎不隨頁面長度變化（約 12.4k），看起來 `WebFetch` 只回傳從頁面摘出的內容；web-fetch 的 token 數則跟著頁面長度增加。
+- 兩者每次的差距都不到 $0.001（Haiku），所以省 token 不能當作保留 web-fetch 的理由。
+
+另外，web-fetch 三次讀 example.com 都提到抓回來的內容夾著「建立 claude.ai docs 的指示」，它判定無關後忽略了。看起來是 claude.ai Claude Docs 的 MCP server 指示進了它的 context，原因沒有查。
