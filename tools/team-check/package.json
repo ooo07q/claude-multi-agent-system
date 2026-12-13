@@ -5,6 +5,7 @@
   "bin": { "team-check": "src/cli.ts" },
   "scripts": {
     "check": "node src/cli.ts",
+    "dispatch": "node src/dispatch.ts",
     "test": "node --test \"test/**/*.test.ts\"",
     "typecheck": "tsc --noEmit"
   },

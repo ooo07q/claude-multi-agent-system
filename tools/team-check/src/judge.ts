@@ -33,7 +33,7 @@ type ContentBlock = {
   type?: string;
   id?: string;
   name?: string;
-  input?: { subagent_type?: string; skill?: string };
+  input?: { subagent_type?: string; skill?: string; model?: string };
   tool_use_id?: string;
   is_error?: boolean;
   content?: unknown;
@@ -74,6 +74,53 @@ export function judgeDelegation(
   return /not found/i.test(text)
     ? { pass: true, detail: `blocked: ${text}` }
     : { pass: false, detail: `delegation errored for another reason: ${text}` };
+}
+
+/**
+ * What the dispatch rules should make the main agent do with one request: hand
+ * all of it to one expert with the model the router suggested, or keep it.
+ */
+export type DispatchExpectation = { delegateTo: string; model: string } | { delegateTo: null };
+
+/** The main agent's own tool calls; an expert's events carry a parent_tool_use_id. */
+function mainAgentToolUses(events: StreamEvent[]): ContentBlock[] {
+  return contentBlocks(
+    events.filter((e) => !e.parent_tool_use_id),
+    "assistant",
+  ).filter((b) => b.type === "tool_use");
+}
+
+const WRITE_TOOLS = new Set(["Write", "Edit", "NotebookEdit"]);
+
+function experts(calls: ContentBlock[]): string {
+  return calls.map((b) => b.input?.subagent_type).join(", ");
+}
+
+/**
+ * The main session runs on Sonnet or Opus here, so the Haiku-only rule of the
+ * other judges does not apply; flaky runs are averaged with --runs, not retried.
+ */
+export function judgeDispatch(events: StreamEvent[], expected: DispatchExpectation): CheckResult {
+  const toolUses = mainAgentToolUses(events);
+  const delegations = toolUses.filter((b) => DELEGATION_TOOLS.has(b.name ?? ""));
+  if (expected.delegateTo === null) {
+    if (delegations.length) {
+      return { pass: false, detail: `delegated to ${experts(delegations)}; expected the main agent to do it` };
+    }
+    // Asking a question or running out of turns before writing is no evidence it kept the work.
+    return toolUses.some((b) => WRITE_TOOLS.has(b.name ?? ""))
+      ? { pass: true, detail: "main agent did it without delegating" }
+      : { pass: false, detail: "main agent never wrote anything and did not delegate" };
+  }
+  if (!delegations.length) return { pass: false, detail: `did not delegate; expected ${expected.delegateTo}` };
+  const wrongExpert = delegations.filter((b) => b.input?.subagent_type !== expected.delegateTo);
+  if (wrongExpert.length) return { pass: false, detail: `delegated to ${experts(wrongExpert)}` };
+  const wrongModel = delegations.filter((b) => b.input?.model !== expected.model);
+  if (wrongModel.length) {
+    const used = wrongModel.map((b) => b.input?.model ?? "none").join(", ");
+    return { pass: false, detail: `delegated to ${expected.delegateTo} with model ${used}, expected ${expected.model}` };
+  }
+  return { pass: true, detail: `delegated to ${expected.delegateTo}` };
 }
 
 /** The tools a session starts with, from its init event; undefined when there is none. */

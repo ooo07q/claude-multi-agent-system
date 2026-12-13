@@ -2,7 +2,6 @@
 // team-check: launches Claude Code non-interactively in a project and reports
 // PASS/FAIL per check, judged only from the session's external behaviour.
 
-import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -21,6 +20,7 @@ import {
 } from "./judge.ts";
 import { parseToolList, TOOL_LIST_PATH } from "./main-agent-file.ts";
 import { retryInconclusive } from "./retry.ts";
+import { spawnClaude } from "./spawn-claude.ts";
 import { withTemporaryFiles, type TemporaryFile } from "./temporary-files.ts";
 
 const USAGE = `Usage: team-check <project-dir> [options]
@@ -163,21 +163,6 @@ async function runClaude(claude: string, cwd: string, launcher: Launcher, prompt
   else if (launcher.agentFlag) args.push("--agent", launcher.agentFlag);
   args.push(prompt);
   return parseEvents(await spawnClaude(claude, cwd, args));
-}
-
-function spawnClaude(claude: string, cwd: string, args: string[]): Promise<string> {
-  return new Promise((resolvePromise, reject) => {
-    const child = spawn(claude, args, { cwd, stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (d) => (stdout += d));
-    child.stderr.on("data", (d) => (stderr += d));
-    child.on("error", reject);
-    // A non-zero exit (e.g. max turns reached) still leaves a judgeable stream.
-    child.on("close", () =>
-      stdout.trim() ? resolvePromise(stdout) : reject(new Error(stderr.trim() || "claude produced no output")),
-    );
-  });
 }
 
 async function mapLimited<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {

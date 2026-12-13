@@ -25,6 +25,22 @@ node src/cli.ts <專案資料夾> --agent lead --allow alpha --deny beta,Explore
 
 在主 agent 沒有嘗試委派的情況下，檢查判定為失敗（inconclusive），不會當成「被擋」而通過。Haiku 偶爾不照指示做，所以 inconclusive 的那一項會自動重跑一次，第二次的結果才算數。
 
+## 分派規則：`dispatch`
+
+```sh
+node src/dispatch.ts [--model sonnet] [--runs 3]
+```
+
+檢查全域 CLAUDE.md 的分派規則（`global/CLAUDE.md`）有沒有讓主 agent 照做。每次執行都建一個暫時的專案，團隊是 `web-expert`（`web/`）和 `api-expert`（`api/`），依序問三個請求，每個跑 `--runs` 次：
+
+| 請求 | 預期 |
+| --- | --- |
+| 改 `web/`，附 model-auto-switch 的委派建議 | 派給 `web-expert`，帶建議的 model |
+| 改沒有專家負責的 `scripts/`，附同一行建議 | 派給 `general-purpose`，帶建議的 model |
+| 有先後順序：先讀 `api/` 再依結果改 `web/`，沒有建議 | 主 agent 自己寫檔，不委派 |
+
+委派建議是 model-auto-switch 的原文（`route.py` 的 delegate 輸出，建議 haiku），由專案 hook 注入；真正的 router 在這些執行裡關掉（`MODEL_AUTO_SWITCH=off`），所以結果不受它當下的判斷影響。主 session 預設用 Sonnet，`--model opus` 和平常的主 agent 一樣但比較貴。結果有隨機性，改了規則文字後至少跑 `--runs 3`。執行用的是已安裝的 `~/.claude/CLAUDE.md`，它不含目前的 `global/CLAUDE.md` 時指令會直接停下（exit 2），所以改完規則要先重新安裝。這個指令不改 `~/.claude` 下的任何檔案；失敗的執行不會自動重跑，看 `--runs` 的通過比例。
+
 ## 主 agent 檔與工具清單
 
 主 agent 需要的完整工具清單只有一份：`main-agent-tools.txt`。全域和專案的主 agent 檔都從它產生，prompt 一律留空（ADR 0002）：
