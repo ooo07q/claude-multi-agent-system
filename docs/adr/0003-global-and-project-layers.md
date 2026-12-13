@@ -1,0 +1,10 @@
+# 全域層放編排規則與通用專家，專案層放專案專家與專案規則
+
+2026-12-10 使用者決定：
+
+- **全域層**（`~/.claude/`）放主 agent 的委派與收結果規則，以及跨專案通用的專家（例如寫作、研究、審查）。
+- **專案層**（專案資料夾的 `.claude/agents/` 與 `CLAUDE.md`）放只屬於該專案的專家，以及專案規則。專案規則寫在專案 `CLAUDE.md`，不寫進專家檔。
+- 每個專家同時負責自己範圍內的實作與測試；跨範圍的審查與發布由主 agent 做。
+- 先不用 plugin 打包，因為 plugin 專家會失去 `hooks`、`mcpServers`、`permissionMode`。
+
+理由：Claude Code 在同名時讓專案層覆蓋全域層（`docs/research/multi-agent-foundations.md` §4.1）。把測試交給另一個專家會在交接時流失 context（同上 §1.4）。
