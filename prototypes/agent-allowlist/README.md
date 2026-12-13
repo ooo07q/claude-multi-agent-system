@@ -86,6 +86,6 @@ Claude Code 2.1.332，`claude -p --model haiku --output-format stream-json --ver
 2. **ToolSearch 只找得到 `tools` 有列的工具**。沒有可延後載入的工具時，模型連 ToolSearch 都拿不到。所以 jev-tools-filter 藏起來的六個工具都要列出來，`ToolSearch` 本身也要列。
 3. **拼錯的名字不會報錯**，只會讓那個工具消失。檢查器只認得 `claude -p` 看得到的工具，所以只有對話時才有的工具（`AskUserQuestion`、plan mode、`Artifact` 等）要人工對照拼字。
 4. **`--settings '{"agent":""}'` 會取消已設定的 `agent`**，不論設定寫在專案還是使用者層。檢查器就用這個方法，在同一個專案跑一次沒有主 agent 的基準 session。
-5. 這個版本沒有 `Glob`、`Grep`、`WebFetch`：搜尋靠 Bash，讀網頁靠內建的 `web-fetch` 專家。所以主 agent 檔的 `Agent(...)` 一定要列 `web-fetch`。
+5. 這個版本的主 session 沒有 `Glob`、`Grep`、`WebFetch`：搜尋靠 Bash，讀網頁要交給子 agent。內建的 `web-fetch` 專家專門讀網頁；`general-purpose` 也能透過 ToolSearch 載入 `WebFetch`。實測時它確實呼叫了 `WebFetch`，只是 `-p` 沒辦法同意權限，所以被擋下。因此拿掉 `web-fetch`，主 agent 仍然讀得到網頁，只是要改派比較重的 `general-purpose`。
 
 工具清單和產生器在 `tools/team-check/`，`--tools`、`--skill` 檢查的用法見它的 README。拿產生的 `main.md` 實測：8 項全部通過（34 個基準工具都在、ToolSearch 載得到 4 個被藏的內建工具和 rea、jev-effort-low 和 jev-effort-high 叫得起來、alpha 和 web-fetch 派得出去、beta 被擋）。其中一次執行，claude.ai Claude Docs 在主 agent 那邊沒連上，8 個工具跟著消失；之後連跑四次都正常。檢查器現在遇到這種情況會判定 inconclusive，請你重跑，而不是回報清單漏列。拿這個資料夾的 `lead.md` 當反例，4 項全部失敗。

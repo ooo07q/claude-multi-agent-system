@@ -18,7 +18,7 @@ Bash, Monitor, TaskStop
 # Skills and deferred tools (jev-effort needs Skill; jev-tools-filter needs ToolSearch)
 Skill, ToolSearch
 
-# Web (fetching pages goes through the web-fetch agent below)
+# Web (the main session has no WebFetch; sub-agents load it through ToolSearch)
 WebSearch
 
 # Agents and orchestration
@@ -46,6 +46,7 @@ SendFeedback   # named in jev-tools-filter's DEFER list; not offered in every se
 # form is unverified for it, so the exact name is listed too.
 mcp__easel, mcp__easel__chart
 
-# Delegates every main agent file gets: general-purpose is the fallback (ADR 0004);
-# web-fetch is the only way to read a web page in this build.
+# Delegates every main agent file gets: general-purpose is the fallback (ADR 0004)
+# and can also fetch pages; web-fetch is the lighter agent built for reading pages.
+# Keeping web-fetch here is pending the user's decision (ticket 03).
 Agent(general-purpose, web-fetch)

@@ -19,5 +19,5 @@
 2026-12-14：完成。工具清單在 `tools/team-check/main-agent-tools.txt`，用 `src/generate-main.ts` 產生主 agent 檔（prompt 留空，`Agent(...)` 固定含 general-purpose、web-fetch）。檢查器新增 `--tools`、`--skill`，用法和「Claude Code 新增工具時要改哪裡」見 `tools/team-check/README.md`。
 
 - server 層級放行成立：`mcp__<server>` 放行整個 server，也包含 jev-tools-filter hold 住的 rea。紀錄在 `prototypes/agent-allowlist/README.md` 第四輪。
-- 這個版本沒有 `WebFetch`，讀網頁要靠 `web-fetch` 專家，所以產生器預設把它加進 `Agent(...)`。spec 和 ADR 0003 的全域委派清單還沒有它，第 03 張要由使用者決定是否照這樣做。
+- 這個版本的主 session 沒有 `WebFetch`，讀網頁要交給子 agent：`web-fetch` 專家專門做這件事，`general-purpose` 也能透過 ToolSearch 載入 `WebFetch`（已實測）。產生器目前預設把 `web-fetch` 加進 `Agent(...)`。spec 和 ADR 0003 的全域委派清單還沒有它，要不要保留由使用者決定。
 - 限制：只有對話時才有的工具（`AskUserQuestion`、plan mode、`Artifact` 等）在 `-p` 看不到，檢查器驗不到，只會在 `NOTE` 列出來，要人工對照拼字。2026-12-14 已對照過一次互動 session 的工具清單，只有 `SendFeedback` 不在裡面。它的拼字取自 jev-tools-filter 的 `DEFER` 清單。easel 的 `mcp__easel` 寫法是否有效沒有驗證，所以另外列了確切名稱 `mcp__easel__chart`。
