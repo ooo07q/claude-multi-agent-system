@@ -1,6 +1,6 @@
 # team-check
 
-對指定專案以非互動模式啟動 Claude Code（`claude -p --model haiku --max-turns 2 --output-format stream-json`），讀 JSON 事件流，逐項判定通過或失敗。只看實際的外部行為：委派成功，或被 harness 擋下（`Agent type '…' not found`）。每項檢查各跑一次，最多兩輪。
+對指定專案以非互動模式啟動 Claude Code（`claude -p --model haiku --max-turns 2 --output-format stream-json`），讀 JSON 事件流，逐項判定通過或失敗。只看實際的外部行為：委派成功，或被 harness 擋下（`Agent type '…' not found`）。每項檢查各跑一次，最多兩輪；結果 inconclusive 時重跑一次。
 
 ```sh
 cd tools/team-check && npm install

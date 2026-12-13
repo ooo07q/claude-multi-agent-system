@@ -11,6 +11,17 @@ export type Expectation = "allowed" | "blocked";
 
 export type CheckResult = { pass: boolean; detail: string };
 
+const INCONCLUSIVE = "inconclusive: ";
+
+/** The run says nothing about the team (e.g. Haiku never made the call), so it is worth one retry. */
+export function inconclusive(reason: string): CheckResult {
+  return { pass: false, detail: INCONCLUSIVE + reason };
+}
+
+export function isInconclusive(result: CheckResult): boolean {
+  return !result.pass && result.detail.startsWith(INCONCLUSIVE);
+}
+
 export function parseEvents(jsonl: string): StreamEvent[] {
   return jsonl
     .split("\n")
@@ -51,7 +62,7 @@ export function judgeDelegation(
   const nonHaiku = nonHaikuFailure(events);
   if (nonHaiku) return nonHaiku;
   if (!call || !result) {
-    return { pass: false, detail: `inconclusive: main agent never attempted to delegate to ${expert}` };
+    return inconclusive(`main agent never attempted to delegate to ${expert}`);
   }
   const text = reportSummary(resultText(result));
   if (!result.is_error) {
@@ -79,7 +90,7 @@ export function judgeToolCoverage(baseline: StreamEvent[], main: StreamEvent[]):
   const expected = initTools(baseline);
   const actual = initTools(main);
   if (!expected || !actual) {
-    return { pass: false, detail: `inconclusive: no init event in the ${expected ? "main agent" : "baseline"} run` };
+    return inconclusive(`no init event in the ${expected ? "main agent" : "baseline"} run`);
   }
   const nonHaiku = nonHaikuFailure(baseline) ?? nonHaikuFailure(main);
   if (nonHaiku) return nonHaiku;
@@ -96,7 +107,7 @@ export function judgeToolCoverage(baseline: StreamEvent[], main: StreamEvent[]):
   }
   if (unconnected.length) {
     const servers = unconnected.map((s) => `MCP server "${s.name}" was ${s.status}`).join("; ");
-    return { pass: false, detail: `inconclusive: ${servers} in the main agent run; rerun` };
+    return inconclusive(`${servers} in the main agent run; rerun`);
   }
   return { pass: true, detail: `all ${expected.length} baseline tools present` };
 }
@@ -110,7 +121,7 @@ export function judgeToolSearch(events: StreamEvent[], expected: string[]): Chec
   const searches = contentBlocks(events, "assistant").filter((b) => b.type === "tool_use" && b.name === "ToolSearch");
   const nonHaiku = nonHaikuFailure(events);
   if (nonHaiku) return nonHaiku;
-  if (!searches.length) return { pass: false, detail: "inconclusive: main agent never called ToolSearch" };
+  if (!searches.length) return inconclusive("main agent never called ToolSearch");
   const ids = new Set(searches.map((b) => b.id));
   const loaded = contentBlocks(events, "user")
     .filter((b) => b.type === "tool_result" && ids.has(b.tool_use_id) && Array.isArray(b.content))
@@ -133,7 +144,7 @@ export function judgeSkill(events: StreamEvent[], skill: string): CheckResult {
   const result = contentBlocks(events, "user").find((b) => b.type === "tool_result" && b.tool_use_id === call?.id);
   const nonHaiku = nonHaikuFailure(events);
   if (nonHaiku) return nonHaiku;
-  if (!call || !result) return { pass: false, detail: `inconclusive: main agent never called Skill ${skill}` };
+  if (!call || !result) return inconclusive(`main agent never called Skill ${skill}`);
   const text = reportSummary(resultText(result));
   return result.is_error ? { pass: false, detail: `skill failed: ${text}` } : { pass: true, detail: text };
 }
@@ -178,17 +189,4 @@ function resultText(block: ContentBlock): string {
     return block.content.map((c: { text?: string }) => c.text ?? "").join("\n");
   }
   return "";
-}
-
-const INCONCLUSIVE = "inconclusive:";
-
-/**
- * Haiku sometimes ignores the instruction and never makes the call, which says
- * nothing about the team. Such a run is retried once; a conclusive result is final.
- */
-export async function retryInconclusive(run: () => Promise<CheckResult>): Promise<CheckResult> {
-  const first = await run();
-  if (first.pass || !first.detail.startsWith(INCONCLUSIVE)) return first;
-  const second = await run();
-  return second.detail.startsWith(INCONCLUSIVE) ? second : { ...second, detail: `${second.detail} (after one inconclusive run)` };
 }

@@ -39,6 +39,35 @@ class JudgeCommand(unittest.TestCase):
             self.assertEqual(judge_command(command, tests=True), None, command)
             self.assertIsNotNone(judge_command(command, tests=False), command)
 
+    def test_write_options_of_read_commands_are_blocked(self):
+        for command in [
+            "sort -o out.txt in.txt",
+            "sort --output=out.txt in.txt",
+            "uniq in.txt out.txt",
+            "tree -o out.txt",
+            "sed 's/a/b/w out.txt' f",
+            "sed -n '1w out.txt' f",
+            "sed 'e touch x' f",
+            "git diff --output=out.patch",
+            "git -c core.pager='touch x' log",
+            "git grep -Otouch foo",
+            "rg --pre ./script foo",
+            "ls > /dev/null.bak",
+        ]:
+            self.assertIsNotNone(judge_command(command, tests=False), command)
+        for command in ["sort in.txt", "uniq in.txt", "sed -n '/when/p' f", "sed 's/a/w/g' f"]:
+            self.assertIsNone(judge_command(command, tests=False), command)
+
+    def test_test_runners_that_write_are_blocked(self):
+        for command in [
+            "npx tsc",
+            "cargo clippy --fix",
+            "npm test -- -u",
+            "pytest --snapshot-update",
+            "npm run lint -- --fix",
+        ]:
+            self.assertIsNotNone(judge_command(command, tests=True), command)
+
 
 if __name__ == "__main__":
     unittest.main()

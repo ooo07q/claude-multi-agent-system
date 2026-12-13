@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { retryInconclusive } from "../src/judge.ts";
+import { retryInconclusive } from "../src/retry.ts";
 
 test("an inconclusive run is retried once and the second result counts", async () => {
   const results = [

@@ -15,12 +15,12 @@ import {
   judgeToolCoverage,
   judgeToolSearch,
   parseEvents,
-  retryInconclusive,
   type CheckResult,
   type Expectation,
   type StreamEvent,
 } from "./judge.ts";
 import { parseToolList, TOOL_LIST_PATH } from "./main-agent-file.ts";
+import { retryInconclusive } from "./retry.ts";
 import { withTemporaryFiles, type TemporaryFile } from "./temporary-files.ts";
 
 const USAGE = `Usage: team-check <project-dir> [options]
@@ -39,13 +39,14 @@ const USAGE = `Usage: team-check <project-dir> [options]
                       has, and ToolSearch loads the tools jev-tools-filter hides and the
                       MCP servers it holds. Also lists tool-list entries -p cannot see.
   --skill a,b         these skills launch through the Skill tool (e.g. jev-effort-low)
-  --fallback a,b      a folder without a team falls back to the global main agent: in a new
-                      empty folder, launched without --agent (so the "agent" user setting
-                      decides), these experts delegate, and an agent installed for the run
-                      in ~/.claude/agents/ (restored afterwards) is blocked. Needs no project dir when it is the only check.
+  --fallback a,b      a folder without a team falls back to the global main agent:
+                      in a new empty folder, launched without --agent (so the
+                      "agent" user setting decides), these experts delegate and a
+                      probe agent installed for the run in ~/.claude/agents/
+                      (restored afterwards) is blocked. Needs no project dir when it is the only check.
   --claude PATH       claude binary (default: claude)
 
-Each check is one Haiku run capped at 2 turns.
+Each check is one Haiku run capped at 2 turns; an inconclusive run is retried once.
 Exit code: 0 all passed, 1 some check failed, 2 usage or setup error.`;
 
 const CLAUDE_HOME = join(homedir(), ".claude");
