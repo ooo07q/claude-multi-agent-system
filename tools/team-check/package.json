@@ -6,6 +6,8 @@
   "scripts": {
     "check": "node src/cli.ts",
     "dispatch": "node src/dispatch.ts",
+    "team": "node src/team-cli.ts",
+    "build-team-check": "node src/build-team-check.ts",
     "test": "node --test \"test/**/*.test.ts\"",
     "typecheck": "tsc --noEmit"
   },

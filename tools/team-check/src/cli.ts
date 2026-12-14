@@ -35,6 +35,9 @@ const USAGE = `Usage: team-check <project-dir> [options]
                       expert is a sentinel; checks that the project file wins, plus a
                       control run in an empty project where the global file must win
                       (requires --agent). All touched ~/.claude files are restored byte-for-byte.
+  --unlisted-probe    temporarily install a probe expert in ~/.claude/agents/ that no main
+                      agent lists (restored afterwards); it must be blocked in the project.
+                      For teams that already list every built-in expert.
   --tools             main agent keeps every tool an agent-less session in the same project
                       has, and ToolSearch loads the tools jev-tools-filter hides and the
                       MCP servers it holds. Also lists tool-list entries -p cannot see.
@@ -71,6 +74,7 @@ type Options = {
   /** Set whenever --agent is given; required by override probe and user-settings launch. */
   agent?: string;
   overrideProbe: boolean;
+  unlistedProbe: boolean;
   tools: boolean;
   skills: string[];
   fallback: string[];
@@ -100,6 +104,7 @@ function parseOptions(argv: string[]): Options | "help" {
       agent: { type: "string" },
       launch: { type: "string", default: "flag" },
       "override-probe": { type: "boolean", default: false },
+      "unlisted-probe": { type: "boolean", default: false },
       tools: { type: "boolean", default: false },
       skill: { type: "string" },
       fallback: { type: "string" },
@@ -119,6 +124,7 @@ function parseOptions(argv: string[]): Options | "help" {
     claude: values.claude,
     agent: values.agent,
     overrideProbe: values["override-probe"],
+    unlistedProbe: values["unlisted-probe"],
     tools: values.tools,
     skills: commaList(values.skill),
     fallback: commaList(values.fallback),
@@ -126,11 +132,11 @@ function parseOptions(argv: string[]): Options | "help" {
   if ((options.overrideProbe || launch === "user-settings") && !options.agent) {
     throw new UsageError("--override-probe and --launch user-settings require --agent");
   }
-  if (!options.allow.length && !options.deny.length && !options.overrideProbe && !options.tools && !options.skills.length && !options.fallback.length) {
-    throw new UsageError("nothing to check: pass --allow, --deny, --override-probe, --tools, --skill or --fallback");
+  if (!options.allow.length && !options.deny.length && !options.overrideProbe && !options.unlistedProbe && !options.tools && !options.skills.length && !options.fallback.length) {
+    throw new UsageError("nothing to check: pass --allow, --deny, --override-probe, --unlisted-probe, --tools, --skill or --fallback");
   }
   const needsProject =
-    options.allow.length || options.deny.length || options.overrideProbe || options.tools || options.skills.length;
+    options.allow.length || options.deny.length || options.overrideProbe || options.unlistedProbe || options.tools || options.skills.length;
   if (needsProject && !options.project) throw new UsageError("expected a project directory");
   return options;
 }
@@ -304,7 +310,8 @@ async function main(argv: string[]): Promise<number> {
       delegation("teamless folder, off global list, blocked", UNLISTED_AGENT, "blocked", teamless, byUserSetting),
     );
   }
-  const temporary: TemporaryFile[] = options.fallback.length ? [unlistedAgentFile()] : [];
+  if (options.unlistedProbe) checks.push(delegation("off allowlist (probe), blocked", UNLISTED_AGENT, "blocked", project));
+  const temporary: TemporaryFile[] = options.fallback.length || options.unlistedProbe ? [unlistedAgentFile()] : [];
   // The control project has no main agent file of its own, so the global one must apply.
   // Without it, a blocked sentinel could also mean the global file was never read.
   if (options.overrideProbe && agent) {

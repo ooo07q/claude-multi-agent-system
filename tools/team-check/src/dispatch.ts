@@ -239,7 +239,7 @@ async function main(argv: string[]): Promise<number> {
   }
   const installed = existsSync(RULES_INSTALLED) ? readFileSync(RULES_INSTALLED, "utf8") : "";
   if (!installed.includes(readFileSync(RULES_SOURCE, "utf8").trim())) {
-    throw new Error(`${RULES_INSTALLED} does not contain the current ${RULES_SOURCE}; install it first (global/README.md)`);
+    throw new Error(`${RULES_INSTALLED} does not contain the current ${RULES_SOURCE}; install it with: node src/install-dispatch.ts`);
   }
   const runs = Number(values.runs);
   if (!Number.isInteger(runs) || runs < 1) throw new Error(`--runs must be a positive integer, got ${values.runs}`);

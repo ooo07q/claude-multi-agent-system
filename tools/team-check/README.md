@@ -46,7 +46,39 @@ node src/dispatch.ts [--model sonnet] [--runs 3] [--only 1,4]
 | 9 | 經過 `shared/types.ts` 的跨區域改動 | 同一批平行派出的專家不會有兩位都改 `shared/types.ts` |
 | 10 | 有先後順序：先改 `api/` 再改 `web/`，附委派建議 | 整件交給 `general-purpose`（沒有一位專家涵蓋兩邊），不拆 |
 
-委派建議是 model-auto-switch 的原文（`route.py` 的兩種 delegate 輸出，建議 haiku、low），由專案 hook 注入；真正的 router 在這些執行裡關掉（`MODEL_AUTO_SWITCH=off`），所以結果不受它當下的判斷影響。專家用 `acceptEdits` 真的動手改檔。第 4–10 題是規則文字調整完之後才寫的，沒有拿來調規則。主 session 預設用 Sonnet，`--model opus` 和平常的主 agent 一樣但比較貴。執行用的是已安裝的 `~/.claude/CLAUDE.md`，它不含目前的 `global/CLAUDE.md` 時指令會直接停下（exit 2），所以改完規則要先重新安裝。這個指令不改 `~/.claude` 下的任何檔案；失敗的執行不會自動重跑，看 `--runs` 的通過比例。
+委派建議是 model-auto-switch 的原文（`route.py` 的兩種 delegate 輸出，建議 haiku、low），由專案 hook 注入；真正的 router 在這些執行裡關掉（`MODEL_AUTO_SWITCH=off`），所以結果不受它當下的判斷影響。專家用 `acceptEdits` 真的動手改檔。第 4–10 題是規則文字調整完之後才寫的，沒有拿來調規則。主 session 預設用 Sonnet，`--model opus` 和平常的主 agent 一樣但比較貴。執行用的是已安裝的 `~/.claude/CLAUDE.md`，它不含目前的 `global/CLAUDE.md` 時指令會直接停下（exit 2），所以改完規則要先用 `node src/install-dispatch.ts` 重新安裝（只換標記中間那段，見 `global/README.md`）。這個指令不改 `~/.claude` 下的任何檔案；失敗的執行不會自動重跑，看 `--runs` 的通過比例。
+
+## 建隊：`team-cli` 與 `build-team-check`
+
+這裡是建隊 skill（`global/skills/build-team/`）負責寫檔的部分。skill 決定團隊，寫成一份**團隊規格**（JSON），其餘都由 `src/team.ts` 產生：
+
+```sh
+node src/team-cli.ts show  <專案>            # 建隊紀錄、專案的 agent 檔、全域主 agent 可派的專家
+node src/team-cli.ts plan  <專案> < spec.json # 提案或差異，不寫檔；規格無效時 exit 1
+node src/team-cli.ts apply <專案> < spec.json # 同 plan，然後寫入
+node src/team-cli.ts check <專案>             # 對寫好的團隊跑 cli.ts --allow <團隊> --deny <團隊外的內建專家> --tools
+```
+
+- 只寫 `.claude/` 裡的檔：`team.json`（建隊紀錄，下次叫用時比對用）、`agents/main.md`（從 `main-agent-tools.txt` 產生）、每位專家的 `agents/<name>.md`、`CLAUDE.md` 裡 `team:start` / `team:end` 之間的團隊段落（範圍與共用檔案，主 agent 分派時讀）。Claude Code 會把 `.claude/CLAUDE.md` 和專案根目錄的 `CLAUDE.md` 一起載入成專案記憶，所以專案自己的 `CLAUDE.md` 不必動（Lumen 試建只能在 `.claude/` 加檔）。
+- 專家檔的內容只從規格的範圍欄位產生（範圍、檔案、測試、共用檔案、skill），規格沒有放 prompt 的欄位，未知欄位一律拒絕：專案規則只能留在專案 `CLAUDE.md`。
+- 擋下會出問題的規格：共用檔案出現在專家的 `files` 裡、兩位區域專家的 `files` 重疊（能力型專家可以橫跨區域）、`delegates` 不是內建或使用者層的專家（打錯字會讓那位專家悄悄消失）。專家和使用者層專家同名時只提示，因為專案那位本來就會取代它。
+- 再次叫用：以 `team.json` 為上一版，列出每位專家 `=` 不變、`~` 改了哪些欄位、`+` 新增、`-` 移除，只寫內容有變的檔。只刪上次由建隊產生的專家檔；不是建隊產生的 agent 檔會被標出來，不刪。產生的檔被手改過，不論接下來要覆蓋還是刪除，都會標出來。
+- description 預算：Claude Code 2.1.332 在所有非內建 agent 的 `name: description` 合計超過 15000 token 時警告（`large-agent-descriptions`）。`plan` 用保守的估法（CJK 字一字一 token，其他四字元一 token）把專案團隊、`main` 和 `~/.claude/agents/` 的專家加總（同名時算專案那份），超過就拒絕。plugin 帶的 agent 沒有算進去。
+
+端對端驗證（spec「建隊 skill 也用同一個方法驗」）：
+
+```sh
+node src/build-team-check.ts [--model sonnet] [--keep]
+```
+
+建一個暫時的 git 專案（`web/`、`api/`、共用的 `shared/`、`CLAUDE.md` 裡有一條專案規則），以專案層 symlink 裝上 skill，依序判定：
+
+1. `/build-team`：跑了 `plan`、提出新團隊（至少兩位專家，各有檔案和測試，`shared/` 標成共用），回覆有提到共用檔案；整個專案沒有任何檔案改變，也沒跑 `apply`。
+2. 同一個 session 回「確認」：`apply` 成功，只改了 `.claude/` 下的檔，專家檔沒有那條專案規則；2b. 寫出的團隊通過 `team-cli check`。
+3. 主 agent（Haiku）問得出共用檔案，證明 `.claude/CLAUDE.md` 有被讀到。
+4. 加上 `mobile/` 後再叫用一次：提案是「調整現有團隊」，原有專家至少一位保留、沒有被移除，有專家負責 `mobile/`；沒有任何檔案改變。
+
+主 session 用 Sonnet，Bash 全部放行、`acceptEdits`，所以「沒寫檔」是 skill 自己守住的。整個流程約 10 分鐘。
 
 ## 主 agent 檔與工具清單
 

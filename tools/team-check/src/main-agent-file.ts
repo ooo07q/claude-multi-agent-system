@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 export const TOOL_LIST_PATH = join(import.meta.dirname, "..", "main-agent-tools.txt");
 
-const DESCRIPTION =
+export const MAIN_AGENT_DESCRIPTION =
   "Main agent. Empty prompt keeps the default Claude Code system prompt; tools only limits tools and experts.";
 
 /**
@@ -32,7 +32,7 @@ export function renderMainAgentFile(toolList: string, extraDelegates: string[]):
   const allDelegates = [...new Set([...delegates, ...extraDelegates])];
   const entries = allDelegates.length ? [...tools, `Agent(${allDelegates.join(", ")})`] : tools;
   // No body after the closing fence: any prompt text replaces the default system prompt.
-  return ["---", "name: main", `description: ${DESCRIPTION}`, `tools: ${entries.join(", ")}`, "---", ""].join("\n");
+  return ["---", "name: main", `description: ${MAIN_AGENT_DESCRIPTION}`, `tools: ${entries.join(", ")}`, "---", ""].join("\n");
 }
 
 function splitList(text: string): string[] {

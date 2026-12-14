@@ -1,0 +1,374 @@
+// Team building (建隊): turns a team spec into the project-layer files and
+// plans the change against the team a project already has. Pure: the caller
+// reads and writes the files.
+
+import { MAIN_AGENT_DESCRIPTION, parseToolList, renderMainAgentFile } from "./main-agent-file.ts";
+
+export type ExpertSpec = {
+  name: string;
+  kind: "region" | "capability";
+  description: string;
+  files: string[];
+  tests: string[];
+  tools?: string[];
+  model?: "sonnet" | "haiku";
+  skills?: string[];
+};
+
+export type TeamSpec = {
+  experts: ExpertSpec[];
+  /** Files more than one scope touches; no expert owns them. */
+  shared?: string[];
+  /** Other experts the main agent may call (e.g. global generalists, Explore). */
+  delegates?: string[];
+};
+
+/** Project-relative path → content, for the files this module manages. */
+export type ProjectFiles = Record<string, string>;
+
+export type TeamPlan = {
+  errors: string[];
+  writes: Record<string, string>;
+  deletes: string[];
+  /** Estimated tokens of every agent description Claude Code will list. */
+  descriptionTokens: number;
+  /** The proposal shown to the user: the whole team, or the diff against the current one. */
+  summary: string;
+};
+
+export const MAIN_AGENT_PATH = ".claude/agents/main.md";
+
+const DEFAULT_TOOLS = ["Read", "Edit", "Write", "Bash"];
+const KIND_LABEL = { region: "區域專家", capability: "能力型專家" } as const;
+
+export function expertPath(name: string): string {
+  return `.claude/agents/${name}.md`;
+}
+
+const TEAM_FIELDS = new Set(["experts", "shared", "delegates"]);
+const EXPERT_FIELDS = new Set(["name", "kind", "description", "files", "tests", "tools", "model", "skills"]);
+const NAME = /^[a-z][a-z0-9-]*$/;
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const isStringList = (v: unknown, nonEmpty: boolean): v is string[] =>
+  Array.isArray(v) && (!nonEmpty || v.length > 0) && v.every((s) => typeof s === "string" && s.trim() !== "");
+
+/** Every reason the spec cannot be written; empty when it is a valid TeamSpec. */
+export function validateTeam(input: unknown): string[] {
+  if (!isObject(input)) return ["team spec must be an object"];
+  const errors: string[] = [];
+  for (const key of Object.keys(input)) if (!TEAM_FIELDS.has(key)) errors.push(`unknown field "${key}"`);
+  if (!Array.isArray(input.experts) || input.experts.length === 0) errors.push("the team needs at least one expert");
+  for (const field of ["shared", "delegates"]) {
+    if (input[field] !== undefined && !isStringList(input[field], false)) errors.push(`${field} must be a list of strings`);
+  }
+  const experts = Array.isArray(input.experts) ? input.experts : [];
+  for (const e of experts) {
+    if (!isObject(e)) {
+      errors.push("each expert must be an object");
+      continue;
+    }
+    const who = typeof e.name === "string" ? e.name : "?";
+    for (const key of Object.keys(e)) if (!EXPERT_FIELDS.has(key)) errors.push(`${who}: unknown field "${key}" (project rules belong in CLAUDE.md)`);
+    if (typeof e.name !== "string" || !NAME.test(e.name)) errors.push(`name "${String(e.name)}" must be lowercase letters, digits and hyphens`);
+    else if (e.name === "main") errors.push(`"main" is reserved for the main agent file`);
+    if (e.kind !== "region" && e.kind !== "capability") errors.push(`${who}: kind must be region or capability`);
+    if (typeof e.description !== "string" || !e.description.trim() || e.description.includes("\n")) {
+      errors.push(`${who}: description must be one non-empty line`);
+    }
+    if (!isStringList(e.files, true)) errors.push(`${who}: files must list at least one path`);
+    if (!isStringList(e.tests, true)) errors.push(`${who}: tests must list at least one test file or command`);
+    if (e.tools !== undefined) {
+      if (!isStringList(e.tools, true)) errors.push(`${who}: tools must be a non-empty list`);
+      else if (e.tools.some((t) => /^Agent\b/.test(t))) errors.push(`${who}: tools must not include Agent (experts cannot delegate)`);
+    }
+    if (e.model !== undefined && e.model !== "sonnet" && e.model !== "haiku") errors.push(`${who}: model must be sonnet or haiku`);
+    if (e.skills !== undefined && !isStringList(e.skills, false)) errors.push(`${who}: skills must be a list of strings`);
+  }
+  const names = [...experts.map((e) => (isObject(e) ? e.name : undefined)), ...(isStringList(input.delegates, false) ? input.delegates : [])];
+  const seen = new Set<unknown>();
+  for (const n of names) {
+    if (seen.has(n)) errors.push(`"${String(n)}" is listed twice`);
+    seen.add(n);
+  }
+  if (!errors.length) errors.push(...ownershipErrors(input as TeamSpec));
+  return errors;
+}
+
+/** The fixed directory part of a path pattern: `web/**` → `web`. */
+const patternBase = (pattern: string) => pattern.replace(/\*.*$/, "").replace(/\/$/, "");
+
+/** Conservative: a pattern that starts with a wildcard overlaps everything. */
+function overlaps(a: string, b: string): boolean {
+  const [x, y] = [patternBase(a), patternBase(b)];
+  return !x || !y || x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`);
+}
+
+/**
+ * Shared files belong to no expert, and region experts do not share files, so
+ * parallel experts never edit the same file. Capability experts span regions by design.
+ */
+function ownershipErrors(spec: TeamSpec): string[] {
+  const errors: string[] = [];
+  for (const path of spec.shared ?? []) {
+    for (const e of spec.experts) {
+      if (e.files.some((f) => overlaps(f, path))) errors.push(`shared path \`${path}\` is also in ${e.name}'s files`);
+    }
+  }
+  const regions = spec.experts.filter((e) => e.kind === "region");
+  regions.forEach((a, i) => {
+    for (const b of regions.slice(0, i)) {
+      for (const fa of a.files) {
+        const fb = b.files.find((f) => overlaps(f, fa));
+        if (fb) errors.push(`\`${fa}\` (${a.name}) overlaps \`${fb}\` (${b.name}); region experts must not share files`);
+      }
+    }
+  });
+  return errors;
+}
+
+/** Experts every main agent file may call besides the user-level ones. */
+const BUILT_IN_AGENTS = new Set(["general-purpose", "web-fetch", "Explore", "Plan", "statusline-setup", "claude-code-guide"]);
+
+/** Everyone the project main agent may call: the experts, then the other delegates. */
+export const teamMembers = (spec: TeamSpec) => [...spec.experts.map((e) => e.name), ...(spec.delegates ?? [])];
+
+/** Claude Code warns when the agent descriptions it lists pass this (2.1.332: "large-agent-descriptions"). */
+export const DESCRIPTION_TOKEN_LIMIT = 15_000;
+
+/**
+ * Deliberately high: a CJK or other wide character counts as a whole token,
+ * the rest as four characters per token.
+ */
+export function estimateTokens(text: string): number {
+  let wide = 0;
+  let narrow = 0;
+  for (const ch of text) {
+    if (ch.codePointAt(0)! > 0x2e7f) wide++;
+    else narrow++;
+  }
+  return wide + Math.ceil(narrow / 4);
+}
+
+export type AgentDescription = { name: string; description: string };
+
+/**
+ * What Claude Code counts: `name: description` of every non-built-in agent it
+ * loads. Project agents override user-level agents of the same name.
+ */
+function descriptionTokens(spec: TeamSpec, userAgents: AgentDescription[]): number {
+  const agents = new Map(userAgents.map((a) => [a.name, a.description]));
+  agents.set("main", MAIN_AGENT_DESCRIPTION);
+  for (const e of spec.experts) agents.set(e.name, e.description);
+  let total = 0;
+  for (const [name, description] of agents) total += estimateTokens(`${name}: ${description}`);
+  return total;
+}
+
+export function planTeam(project: ProjectFiles, input: unknown, toolList: string, userAgents: AgentDescription[] = []): TeamPlan {
+  const rejected = (errors: string[], tokens = 0): TeamPlan => ({
+    errors,
+    writes: {},
+    deletes: [],
+    descriptionTokens: tokens,
+    summary: ["建隊提案無效，沒有寫入任何檔案：", ...errors.map((e) => `- ${e}`), ""].join("\n"),
+  });
+  const errors = validateTeam(input);
+  if (errors.length) return rejected(errors);
+  const spec = input as TeamSpec;
+  const userNames = new Set(userAgents.map((a) => a.name));
+  // A plugin agent (`plugin:name`) is not enumerated here, so it is taken on trust.
+  const unknown = (spec.delegates ?? []).filter((d) => !BUILT_IN_AGENTS.has(d) && !userNames.has(d) && !d.includes(":"));
+  if (unknown.length) return rejected(unknown.map((d) => `delegates: "${d}" is not a built-in or user-level agent`));
+  const tokens = descriptionTokens(spec, userAgents);
+  if (tokens > DESCRIPTION_TOKEN_LIMIT) {
+    return rejected([`agent descriptions total ~${tokens} tokens, over the ${DESCRIPTION_TOKEN_LIMIT}-token warning line; shorten them`], tokens);
+  }
+
+  const previous = recordedTeam(project);
+  const rendered = renderTeam(spec, project, toolList);
+  const writes: Record<string, string> = {};
+  for (const [path, content] of Object.entries(rendered)) if (project[path] !== content) writes[path] = content;
+
+  const managed = new Set(previous?.experts.map((e) => e.name) ?? []);
+  const wanted = new Set(spec.experts.map((e) => e.name));
+  const deletes = [...managed].filter((n) => !wanted.has(n) && project[expertPath(n)] !== undefined).map(expertPath);
+
+  const notes = collectNotes(project, spec, previous, toolList, { writes, deletes, userNames });
+  const summary = renderSummary(spec, previous, toolList, { writes, deletes, notes, tokens });
+  return { errors: [], writes, deletes, descriptionTokens: tokens, summary };
+}
+
+/** What the user should know before confirming: files that will be lost or kept, names that shadow others. */
+function collectNotes(
+  project: ProjectFiles,
+  spec: TeamSpec,
+  previous: TeamSpec | undefined,
+  toolList: string,
+  change: { writes: Record<string, string>; deletes: string[]; userNames: Set<string> },
+): string[] {
+  const notes: string[] = [];
+  const managed = new Set(previous?.experts.map((e) => e.name) ?? []);
+  const wanted = new Set(spec.experts.map((e) => e.name));
+  const previousRender = previous ? renderTeam(previous, project, toolList) : {};
+  for (const path of Object.keys(change.writes)) {
+    if (project[path] === undefined || path === TEAM_BLOCK_PATH || path === TEAM_RECORD_PATH) continue;
+    const name = agentName(path);
+    if (!previous || (name !== "main" && !managed.has(name!))) notes.push(`注意：${path} 不是建隊產生的，寫入會覆蓋它`);
+    else if (project[path] === previousRender[path]) continue;
+    else if (name === "main") notes.push(`注意：${path} 和上次建隊寫的不同（手改過，或工具清單更新了），寫入會覆蓋它`);
+    else notes.push(`注意：${path} 在上次建隊後被手改過，寫入會蓋掉手改的內容`);
+  }
+  for (const path of change.deletes) {
+    if (project[path] !== previousRender[path]) notes.push(`注意：${path} 在上次建隊後被手改過，刪除會丟掉手改的內容`);
+  }
+  for (const path of Object.keys(project).sort()) {
+    const name = agentName(path);
+    if (name && name !== "main" && !managed.has(name) && !wanted.has(name)) {
+      notes.push(`注意：${path} 不是建隊產生的，不在新團隊裡；不刪除，但主 agent 派不到它`);
+    }
+  }
+  for (const e of spec.experts) {
+    if (change.userNames.has(e.name)) notes.push(`注意：${e.name} 和使用者層的同名專家撞名，這個專案裡會被專案這位取代`);
+  }
+  return notes;
+}
+
+function agentName(path: string): string | undefined {
+  return /^\.claude\/agents\/([^/]+)\.md$/.exec(path)?.[1];
+}
+
+/** The team the last run wrote, if its record is still a valid spec. */
+function recordedTeam(project: ProjectFiles): TeamSpec | undefined {
+  const text = project[TEAM_RECORD_PATH];
+  if (text === undefined) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return validateTeam(parsed).length ? undefined : (parsed as TeamSpec);
+  } catch {
+    return undefined;
+  }
+}
+
+function renderTeam(spec: TeamSpec, project: ProjectFiles, toolList: string): Record<string, string> {
+  const shared = spec.shared ?? [];
+  const files: Record<string, string> = {
+    [TEAM_RECORD_PATH]: `${JSON.stringify(spec, null, 2)}\n`,
+    [MAIN_AGENT_PATH]: renderMainAgentFile(toolList, teamMembers(spec)),
+    [TEAM_BLOCK_PATH]: upsertTeamBlock(project[TEAM_BLOCK_PATH], renderTeamBlock(spec)),
+  };
+  for (const expert of spec.experts) files[expertPath(expert.name)] = renderExpertFile(expert, shared);
+  return files;
+}
+
+const EXPERT_DIFF_FIELDS = ["kind", "description", "files", "tests", "tools", "model", "skills"] as const;
+
+function renderSummary(
+  spec: TeamSpec,
+  previous: TeamSpec | undefined,
+  toolList: string,
+  change: { writes: Record<string, string>; deletes: string[]; notes: string[]; tokens: number },
+): string {
+  const lines = [previous ? "建隊提案：調整現有團隊" : "建隊提案：新團隊", "", "專家："];
+  const before = new Map(previous?.experts.map((e) => [e.name, e]) ?? []);
+  for (const e of spec.experts) {
+    const head = `${e.name}（${KIND_LABEL[e.kind]}，${e.model ?? "sonnet"}）`;
+    const old = before.get(e.name);
+    if (old) {
+      const changed = EXPERT_DIFF_FIELDS.filter((f) => JSON.stringify(old[f]) !== JSON.stringify(e[f]));
+      if (!changed.length) {
+        lines.push(`= ${e.name} 不變`);
+        continue;
+      }
+      lines.push(`~ ${head}：改了 ${changed.join("、")}`);
+    } else {
+      lines.push(`+ ${head}：${e.description}`);
+    }
+    lines.push(`    檔案：${code(e.files)}`, `    測試：${code(e.tests)}`);
+    if (e.skills?.length) lines.push(`    skill：${code(e.skills)}`);
+  }
+  for (const old of previous?.experts ?? []) {
+    if (!spec.experts.some((e) => e.name === old.name)) lines.push(`- ${old.name}：移除，刪除 ${expertPath(old.name)}`);
+  }
+
+  lines.push("");
+  const shared = spec.shared ?? [];
+  const sharedDiff = listDiff(previous?.shared ?? [], shared, !!previous);
+  lines.push(shared.length ? `共用檔案（不歸任何專家）：${code(shared)}${sharedDiff}` : `共用檔案：沒有${sharedDiff}`);
+  const fixed = parseToolList(toolList).delegates;
+  const extra = spec.delegates ?? [];
+  lines.push(`其他可派：${extra.length ? extra.join("、") : "沒有"}${listDiff(previous?.delegates ?? [], extra, !!previous)}；固定可派 ${fixed.join("、")}`);
+
+  lines.push("");
+  const writes = Object.keys(change.writes);
+  if (!writes.length && !change.deletes.length) lines.push("沒有要寫入或刪除的檔案");
+  else {
+    if (writes.length) lines.push(`確認後寫入：${writes.join("、")}`);
+    if (change.deletes.length) lines.push(`確認後刪除：${change.deletes.join("、")}`);
+  }
+  lines.push(...change.notes, `description 合計約 ${change.tokens} tokens（警告線 ${DESCRIPTION_TOKEN_LIMIT}）`, "");
+  return lines.join("\n");
+}
+
+function listDiff(before: string[], after: string[], show: boolean): string {
+  if (!show) return "";
+  const added = after.filter((s) => !before.includes(s));
+  const removed = before.filter((s) => !after.includes(s));
+  const parts = [...(added.length ? [`新增 ${code(added)}`] : []), ...(removed.length ? [`移除 ${code(removed)}`] : [])];
+  return parts.length ? `（${parts.join("，")}）` : "";
+}
+
+export const TEAM_RECORD_PATH = ".claude/team.json";
+/**
+ * The team block goes to .claude/CLAUDE.md, which Claude Code loads as project
+ * memory alongside CLAUDE.md, so build-team writes only inside .claude/ and
+ * never edits the project's own CLAUDE.md.
+ */
+export const TEAM_BLOCK_PATH = ".claude/CLAUDE.md";
+const BLOCK_START = "<!-- team:start（建隊 skill 產生，重新建隊時整段更新） -->";
+const BLOCK_PATTERN = /<!-- team:start[^\n]*-->\n[\s\S]*?<!-- team:end -->\n?/;
+
+/** The main agent reads the team and the shared files from here when it dispatches. */
+function renderTeamBlock(spec: TeamSpec): string {
+  const lines = [BLOCK_START, "## 團隊", ""];
+  for (const e of spec.experts) lines.push(`- \`${e.name}\`（${KIND_LABEL[e.kind]}）：檔案 ${code(e.files)}；測試 ${code(e.tests)}`);
+  if (spec.shared?.length) lines.push("", `共用檔案，不歸任何專家（主 agent 自己改，或一次只交給一位專家）：${code(spec.shared)}`);
+  lines.push("<!-- team:end -->", "");
+  return lines.join("\n");
+}
+
+function upsertTeamBlock(existing: string | undefined, block: string): string {
+  if (!existing) return block;
+  if (BLOCK_PATTERN.test(existing)) return existing.replace(BLOCK_PATTERN, () => block);
+  return `${existing.replace(/\n*$/, "")}\n\n${block}`;
+}
+
+const code = (items: string[]) => items.map((s) => `\`${s}\``).join("、");
+
+/**
+ * The body is built only from the spec's scope fields, so project rules cannot
+ * end up in an expert file: they stay in the project CLAUDE.md (ADR 0003).
+ */
+export function renderExpertFile(expert: ExpertSpec, shared: string[]): string {
+  const skills = expert.skills ?? [];
+  const tools = [...(expert.tools ?? DEFAULT_TOOLS)];
+  if (skills.length && !tools.includes("Skill")) tools.push("Skill");
+  const lines = [
+    "---",
+    `name: ${expert.name}`,
+    `description: ${expert.description}`,
+    `tools: ${tools.join(", ")}`,
+    `model: ${expert.model ?? "sonnet"}`,
+    "---",
+    "",
+    `你是 ${expert.name}，這個專案的${KIND_LABEL[expert.kind]}。`,
+    "",
+    `- 範圍：${expert.description}`,
+    `- 負責的檔案：${code(expert.files)}。只改這些檔案。`,
+    `- 負責的測試：${code(expert.tests)}。實作和測試都由你做；交回前跑這些測試，失敗就修到通過。`,
+  ];
+  if (shared.length) lines.push(`- 共用檔案：${code(shared)} 不歸你。需要改時不要動手，在回報裡說明要改什麼，交給主 agent。`);
+  if (skills.length) lines.push(`- 開始前先用 Skill 載入：${code(skills)}。`);
+  lines.push("- 專案規則在專案的 CLAUDE.md，照它做。", "- 不能往下委派。", "- 交回：改了哪些檔、測試結果、需要主 agent 決定或處理的事。", "");
+  return lines.join("\n");
+}

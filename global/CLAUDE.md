@@ -1,4 +1,4 @@
-<!-- team-dispatch:start（來源：Multi-agent systems/global/CLAUDE.md，改那邊再重新安裝） -->
+<!-- team-dispatch:start（來源：Multi-agent systems/global/CLAUDE.md。改那邊，再用 tools/team-check/src/install-dispatch.ts 重新安裝：它只換這兩行標記之間的內容，這段以外的規則不受影響） -->
 # 分派
 
 每個任務都先決定要不要拆、交給誰，「不拆，自己做」也是一種分派。能派的專家就是 Agent 工具列出的對象：專案有自己的團隊就是那支團隊，沒有就是全域的通用專家。
