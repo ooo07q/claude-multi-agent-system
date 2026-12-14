@@ -1,0 +1,11 @@
+;; Sandbox profile for the read-only experts' Bash commands (read_only_bash.py).
+;; Everything is allowed except writing files outside temp folders and tool caches.
+(version 1)
+(allow default)
+(deny file-write*)
+(allow file-write*
+  (subpath "/private/tmp")
+  (subpath "/private/var/folders")
+  (subpath "/dev")
+  (regex #"^/Users/[^/]+/\.npm(/|$)")
+  (regex #"^/Users/[^/]+/Library/Caches(/|$)"))

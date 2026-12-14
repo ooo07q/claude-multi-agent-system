@@ -3,7 +3,7 @@
 裝到 `~/.claude/` 的檔案（ADR 0003）。這裡是來源，改完要重新安裝。
 
 - `agents/writer.md`、`researcher.md`、`reviewer.md`：三位**通用專家**。各有最小工具，不含 `Agent`，不設 memory。researcher、reviewer 用 Sonnet；writer 寫稿，用 Haiku（ADR 0004）。
-- `hooks/read_only_bash.py`：researcher 和 reviewer 的 Bash 守門 hook，只放行讀取和搜尋指令（reviewer 另外放行測試指令），其他一律擋下。放行的指令會包進 macOS `sandbox-exec` 執行，只能寫暫存資料夾、`~/.npm` 和 `~/Library/Caches`，所以連測試執行的專案程式碼也改不了專案。Rust 的 build 輸出（`CARGO_TARGET_DIR`）、Python bytecode 和 pytest 快取改寫到暫存區；其他必須寫進專案的測試（例如覆蓋率報告）會出現 `EPERM`，reviewer 會回報成「跑不了」而不是測試失敗。測試：`cd global/hooks && /usr/bin/python3 -m unittest`。注意：Claude Code 只對使用者層（`~/.claude/agents/`）的專家直接套用 frontmatter hook；放在專案 `.claude/agents/` 的專家，要等使用者信任那個資料夾後 hook 才會生效，`-p` 不算信任。
+- `hooks/read_only_bash.py`：researcher 和 reviewer 的 Bash 守門 hook，只放行讀取和搜尋指令（reviewer 另外放行測試指令），其他一律擋下。唯讀指令必須包進 macOS `sandbox-exec` 執行（設定在 `hooks/read-only.sb`），只能寫暫存資料夾、`~/.npm` 和 `~/Library/Caches`，所以連測試執行的專案程式碼也改不了專案。hook 不自己改寫指令，因為 auto mode 會拒絕被 hook 改寫過的指令：它先擋下原指令，回給專家一行包好的完整指令，專家原樣重送後才放行，交給 session 自己的權限檢查（auto mode 也看得到真正執行的指令）。每個指令因此多一輪。Rust 的 build 輸出（`CARGO_TARGET_DIR`）、Python bytecode 和 pytest 快取改寫到暫存區（`hooks/read-only.env`）；其他必須寫進專案的測試（例如覆蓋率報告）會出現 `EPERM`，reviewer 會回報成「跑不了」而不是測試失敗。測試：`cd global/hooks && /usr/bin/python3 -m unittest`。注意：Claude Code 只對使用者層（`~/.claude/agents/`）的專家直接套用 frontmatter hook；放在專案 `.claude/agents/` 的專家，要等使用者信任那個資料夾後 hook 才會生效，`-p` 不算信任。
 - `CLAUDE.md`：全域**分派**規則和 model 規則（ADR 0003、0004），裝成 `~/.claude/CLAUDE.md`。整段夾在 `team-dispatch:start` / `end` 兩行註解之間，方便日後更新或移除，不動使用者自己寫的其他內容。驗證：`cd tools/team-check && node src/dispatch.ts`（見該資料夾 README）。
 - 全域**主 agent 檔**不放在這裡，從 `tools/team-check/main-agent-tools.txt` 產生，不要手改。
 
@@ -12,7 +12,7 @@
 ```sh
 node tools/team-check/src/generate-main.ts --delegates writer,researcher,reviewer,Explore,Plan,claude-code-guide,statusline-setup --out ~/.claude/agents/main.md
 cp global/agents/{writer,researcher,reviewer}.md ~/.claude/agents/
-mkdir -p ~/.claude/hooks && cp global/hooks/read_only_bash.py ~/.claude/hooks/
+mkdir -p ~/.claude/hooks && cp global/hooks/{read_only_bash.py,read-only.sb,read-only.env} ~/.claude/hooks/
 ```
 
 分派規則：`~/.claude/CLAUDE.md` 不存在時直接 `cp global/CLAUDE.md ~/.claude/CLAUDE.md`。已經存在時，把 `team-dispatch:start` 到 `end` 之間換成新版（第一次就貼在檔尾），其他內容不動。
@@ -29,4 +29,4 @@ node src/cli.ts <一般資料夾> --tools --skill jev-effort-low,jev-effort-high
 
 ## 復原
 
-刪掉 `settings.json` 的 `"agent": "main"`（或用安裝前的備份蓋回去），再刪掉 `~/.claude/agents/` 下的 `main.md`、`writer.md`、`researcher.md`、`reviewer.md`，以及 `~/.claude/hooks/read_only_bash.py`。分派規則：刪掉 `~/.claude/CLAUDE.md` 裡 `team-dispatch:start` 到 `end` 那一段（檔案只剩這段時整個刪掉）。臨時不用主 agent：`claude --settings '{"agent":""}'`。
+刪掉 `settings.json` 的 `"agent": "main"`（或用安裝前的備份蓋回去），再刪掉 `~/.claude/agents/` 下的 `main.md`、`writer.md`、`researcher.md`、`reviewer.md`，以及 `~/.claude/hooks/` 下的 `read_only_bash.py`、`read-only.sb`、`read-only.env`。分派規則：刪掉 `~/.claude/CLAUDE.md` 裡 `team-dispatch:start` 到 `end` 那一段（檔案只剩這段時整個刪掉）。臨時不用主 agent：`claude --settings '{"agent":""}'`。

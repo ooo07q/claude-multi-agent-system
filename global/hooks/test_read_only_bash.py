@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import subprocess
@@ -105,6 +106,45 @@ class Sandboxed(unittest.TestCase):
         self.assertTrue(target.startswith("/private/tmp/"), target)
         self.assertEqual(no_bytecode, "1")
         self.assertIn("no:cacheprovider", pytest_opts)
+
+
+class Hook(unittest.TestCase):
+    """The hook as Claude Code runs it: JSON on stdin; exit 0 lets the call through, exit 2 blocks it."""
+
+    def run_hook(self, command):
+        payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}})
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "read_only_bash.py")
+        return subprocess.run(["/usr/bin/python3", script, "--tests"], input=payload, capture_output=True, text=True)
+
+    def test_a_plain_read_command_is_sent_back_wrapped(self):
+        # Auto mode will not vouch for a command a hook rewrote, so the expert sends the wrapped one itself.
+        result = self.run_hook("ls -la")
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, "")
+        self.assertIn(sandboxed("ls -la"), result.stderr)
+
+    def test_the_wrapped_form_of_a_read_command_runs_unchanged(self):
+        for command in ["ls -la", r"grep -rn 'it'\''s' src", "npm test"]:
+            result = self.run_hook(sandboxed(command))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, "", "the hook must not change or approve the call")
+
+    def test_the_wrapped_form_of_a_write_command_is_blocked(self):
+        result = self.run_hook(sandboxed("touch made.txt"))
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("touch is not on the read-only list", result.stderr)
+
+    def test_a_wrapper_that_differs_from_the_exact_form_is_judged_as_a_plain_command(self):
+        exact = sandboxed("ls")
+        for altered in [exact + "; touch made.txt", exact.replace("read-only.sb", "other.sb"), "env " + exact]:
+            result = self.run_hook(altered)
+            self.assertEqual(result.returncode, 2, altered)
+            self.assertNotIn("Run this exact command", result.stderr)
+
+    def test_a_write_command_is_blocked(self):
+        result = self.run_hook("touch made.txt")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("touch is not on the read-only list", result.stderr)
 
 
 if __name__ == "__main__":

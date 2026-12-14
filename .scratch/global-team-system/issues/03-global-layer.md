@@ -34,3 +34,10 @@
 - **唯讀改成真的鎖住寫入**：hook 放行的指令現在包進 macOS `sandbox-exec` 執行，只能寫暫存資料夾和工具快取。實測：暫時的使用者層專家帶著 reviewer 的 hook 跑 `npm test`，測試裡的程式寫檔被 `EPERM` 擋下，檔案沒有建立；team-check 自己的 32 個測試在沙盒裡全部通過。Rust build 輸出、Python bytecode、pytest 快取改寫到暫存區；其他寫進專案的測試會 `EPERM`，reviewer 的 prompt 要它回報成「跑不了」。
 - **`claude-code-guide` 已在互動 session 驗證**：用 `expect` 開一個真的互動 session（狀態列顯示 `@main`），請它派 `claude-code-guide`，派得出去並回 ok。
 - 2026-12-14 使用者在 Inspo 專案的互動 session 確認：狀態列顯示 `main`，對話方式和原本一樣。03 完成。
+
+2026-12-14（修正）：researcher、reviewer 的 Bash 在 auto mode 下全部被拒。
+
+- 原因：hook 用 `updatedInput` 把指令改寫成 `sandbox-exec …`。auto mode 在 hook 之前審查原指令，看到指令被改寫後拒絕替新指令背書，專家重送原指令又被改寫，所以每次都被拒。之前的實測用 `-p` 而且沒開 auto mode，所以沒抓到。
+- 考慮過的做法：讓 hook 自己核准（`permissionDecision: allow`）。實測可行，但 auto mode 和 settings 的 deny 規則都不再管這些指令（deny `Bash(ls:*)` 擋不住）。使用者選了下面這個保留兩層防護的做法。
+- 修法：hook 不再改寫。唯讀指令先被擋下，hook 回一行包進沙盒的完整指令；專家原樣重送，hook 確認它和自己產生的寫法逐字相同、裡面的指令也是唯讀後才放行，交給 auto mode 審查真正執行的指令。沙盒設定移到 `read-only.sb`，環境變數移到 `read-only.env`，讓重送的指令短一點。代價：每個 Bash 指令多一輪。
+- 實測（auto mode、Sonnet 主 session）：reviewer 跑 3 次，`ls`、`git status`、`npm test` 每次都照提示重送並由 auto mode 放行，`touch` 被擋；在暫存區以外的資料夾，`npm test` 裡的寫檔被沙盒擋下，檔案沒有建立。researcher 的 `grep` 照常執行，`npm test` 被擋。auto mode 共放行 11 個包好的指令，沒有拒絕。hook 測試 14 個全部通過。
