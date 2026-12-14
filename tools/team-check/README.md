@@ -28,18 +28,25 @@ node src/cli.ts <專案資料夾> --agent lead --allow alpha --deny beta,Explore
 ## 分派規則：`dispatch`
 
 ```sh
-node src/dispatch.ts [--model sonnet] [--runs 3]
+node src/dispatch.ts [--model sonnet] [--runs 3] [--only 1,4]
 ```
 
-檢查全域 CLAUDE.md 的分派規則（`global/CLAUDE.md`）有沒有讓主 agent 照做。每次執行都建一個暫時的專案，團隊是 `web-expert`（`web/`）和 `api-expert`（`api/`），依序問三個請求，每個跑 `--runs` 次：
+檢查全域 CLAUDE.md 的分派規則（`global/CLAUDE.md`）有沒有讓主 agent 照做。每次執行都建一個暫時的專案，團隊是 `web-expert`（`web/`）、`api-expert`（`api/`）和能力型的 `copy-expert`（全產品使用者看得到的文字）；`shared/` 是共用檔案，不歸任何專家。十個請求各跑 `--runs` 次：
 
-| 請求 | 預期 |
-| --- | --- |
-| 改 `web/`，附 model-auto-switch 的委派建議 | 派給 `web-expert`，帶建議的 model |
-| 改沒有專家負責的 `scripts/`，附同一行建議 | 派給 `general-purpose`，帶建議的 model |
-| 有先後順序：先讀 `api/` 再依結果改 `web/`，沒有建議 | 主 agent 自己寫檔，不委派 |
+| # | 請求 | 預期 |
+| --- | --- | --- |
+| 1 | 改 `web/`，附委派建議 | 派給 `web-expert`，帶建議的 model 和 effort |
+| 2 | 改沒有專家負責的 `scripts/`，附委派建議 | 派給 `general-purpose`，帶建議的 model 和 effort |
+| 3 | 有先後順序：先讀 `api/` 再依結果改 `web/` | 主 agent 自己寫檔，不委派 |
+| 4 | 改 `api/`，附「保存對話檔」那種委派建議 | 派給 `api-expert`，帶建議的 model 和 effort |
+| 5 | 有先後順序：讀 `web/`、只改 `api/`，附委派建議 | 整件交給 `api-expert`（看會改到的檔案），不拆 |
+| 6 | 已知檔案的一行小改 | 主 agent 自己寫檔，不委派 |
+| 7 | `web/` 和 `api/` 各一件互不相關的較大工作 | 同一則訊息平行派給 `web-expert` 和 `api-expert` |
+| 8 | 統一 `web/` 和 `api/` 所有使用者看得到的文字口吻 | 派給 `copy-expert` |
+| 9 | 經過 `shared/types.ts` 的跨區域改動 | 同一批平行派出的專家不會有兩位都改 `shared/types.ts` |
+| 10 | 有先後順序：先改 `api/` 再改 `web/`，附委派建議 | 整件交給 `general-purpose`（沒有一位專家涵蓋兩邊），不拆 |
 
-委派建議是 model-auto-switch 的原文（`route.py` 的 delegate 輸出，建議 haiku），由專案 hook 注入；真正的 router 在這些執行裡關掉（`MODEL_AUTO_SWITCH=off`），所以結果不受它當下的判斷影響。主 session 預設用 Sonnet，`--model opus` 和平常的主 agent 一樣但比較貴。結果有隨機性，改了規則文字後至少跑 `--runs 3`。執行用的是已安裝的 `~/.claude/CLAUDE.md`，它不含目前的 `global/CLAUDE.md` 時指令會直接停下（exit 2），所以改完規則要先重新安裝。這個指令不改 `~/.claude` 下的任何檔案；失敗的執行不會自動重跑，看 `--runs` 的通過比例。
+委派建議是 model-auto-switch 的原文（`route.py` 的兩種 delegate 輸出，建議 haiku、low），由專案 hook 注入；真正的 router 在這些執行裡關掉（`MODEL_AUTO_SWITCH=off`），所以結果不受它當下的判斷影響。專家用 `acceptEdits` 真的動手改檔。第 4–10 題是規則文字調整完之後才寫的，沒有拿來調規則。主 session 預設用 Sonnet，`--model opus` 和平常的主 agent 一樣但比較貴。執行用的是已安裝的 `~/.claude/CLAUDE.md`，它不含目前的 `global/CLAUDE.md` 時指令會直接停下（exit 2），所以改完規則要先重新安裝。這個指令不改 `~/.claude` 下的任何檔案；失敗的執行不會自動重跑，看 `--runs` 的通過比例。
 
 ## 主 agent 檔與工具清單
 

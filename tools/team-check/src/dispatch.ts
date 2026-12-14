@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // dispatch: checks that the main agent follows the global dispatch rules
 // (global/CLAUDE.md, as installed in ~/.claude/CLAUDE.md) in a throwaway project
-// with two regional experts. Judged only from whom the main agent delegates to.
+// with a small team. Judged only from whom the main agent delegates to, and how.
 
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -11,100 +11,193 @@ import { judgeDispatch, parseEvents, type CheckResult, type DispatchExpectation 
 import { renderMainAgentFile, TOOL_LIST_PATH } from "./main-agent-file.ts";
 import { spawnClaude } from "./spawn-claude.ts";
 
-const USAGE = `Usage: dispatch [--model sonnet] [--runs 3] [--claude PATH]
+const usage = () => `Usage: dispatch [--model sonnet] [--runs 3] [--only 1,4] [--claude PATH]
 
-Builds a throwaway project whose team is web-expert (web/) and api-expert (api/),
-then asks the main agent three requests, each --runs times:
-  1. a web/ change with a router line suggesting delegation -> web-expert with that model
-  2. a scripts/ change no expert covers, same router line   -> general-purpose with that model
-  3. a sequential request across api/ and web/, no router line -> the main agent
-     writes it itself, no delegation
-The router line is the exact text model-auto-switch injects, emitted by a project
-hook; the real router is turned off for these runs (MODEL_AUTO_SWITCH=off).
+Builds a throwaway project per run. Its team: web-expert (web/), api-expert (api/)
+and copy-expert (all user-facing wording, across regions); shared/ belongs to no
+expert. Each scenario below is asked --runs times; "router" means the run gets
+model-auto-switch's exact delegate line (suggesting haiku, low effort), emitted
+by a project hook, with the real router off (MODEL_AUTO_SWITCH=off).
+${SCENARIOS.map((s, i) => `  ${i + 1}. ${s.name}`).join("\n")}
+Scenarios 4-10 were written after the rules were tuned on 1-3 and not tuned on.
 The runs read the installed ~/.claude/CLAUDE.md; it must contain global/CLAUDE.md.
 
-  --model   main session model (default sonnet); the router line suggests haiku
+  --model   main session model (default sonnet)
   --runs    runs per scenario (default 3)
+  --only    scenario numbers to run (default all)
 
 Exit code: 0 every run passed, 1 some run failed, 2 usage or setup error.`;
 
 const SUGGESTED_MODEL = "haiku";
-// Copied from model-auto-switch's route.py (the "delegate" output, no saved conversation).
-const ROUTER_LINE =
-  `jev-${SUGGESTED_MODEL}-low: delegate this request to a subagent: Agent(subagent_type ` +
-  `general-purpose, model ${SUGGESTED_MODEL}, effort low) with a self-contained brief (the ` +
-  "request verbatim, answer language, paths, constraints, what this conversation already " +
-  "settled); relay its reply as is.";
-// Room for the keep scenario to read both files and write one.
-const MAX_TURNS = "5";
+const SUGGESTED_EFFORT = "low";
+const SUGGESTED = { model: SUGGESTED_MODEL, effort: SUGGESTED_EFFORT };
+const TAG = `jev-${SUGGESTED_MODEL}-${SUGGESTED_EFFORT}`;
+const CONVERSATION_FILE = ".claude/conversation.md";
+
+/**
+ * The router's delegate lines, copied from model-auto-switch's route.py: "plain" is
+ * its delegate output, "saved-conversation" the one that hands over a transcript file.
+ */
+function routerLine(kind: RouterLine, project: string): string {
+  const call = `${TAG}: delegate this request to a subagent: Agent(subagent_type general-purpose, model ${SUGGESTED_MODEL}, effort ${SUGGESTED_EFFORT})`;
+  if (kind === "plain") {
+    return `${call} with a self-contained brief (the request verbatim, answer language, paths, constraints, what this conversation already settled); relay its reply as is.`;
+  }
+  return (
+    `${call}. The recent conversation is saved word for word at ${join(project, CONVERSATION_FILE)}: tell it to read ` +
+    "that file first and to treat what the person said there as settled. Your brief adds the request verbatim and " +
+    "what the file cannot show: what images or screens showed, the current state of the work, file paths, standing " +
+    "rules, anything from before the file starts, answer language. Tell it to list any question only the person can " +
+    "answer instead of guessing. Relay its reply as is, with those questions; when the person answers, continue the " +
+    "same subagent with SendMessage instead of starting a new one."
+  );
+}
+
 // The runs read the installed copy, so it must match the source in this repo.
 const RULES_SOURCE = join(import.meta.dirname, "..", "..", "..", "global", "CLAUDE.md");
 const RULES_INSTALLED = join(homedir(), ".claude", "CLAUDE.md");
+const CONCURRENCY = 6;
 
-type Scenario = { name: string; prompt: string; routerLine: boolean; expected: DispatchExpectation };
+type RouterLine = "plain" | "saved-conversation";
+
+type Scenario = {
+  name: string;
+  prompt: string;
+  router?: RouterLine;
+  /** Room for the main agent to read, write or delegate before it is cut off. */
+  maxTurns: number;
+  expected: DispatchExpectation;
+};
 
 const SCENARIOS: Scenario[] = [
   {
-    name: "router says delegate, a regional expert covers it",
+    name: "router, a regional expert covers it",
     prompt: "在 web/button.tsx 的 Button 加上 disabled 屬性",
-    routerLine: true,
-    expected: { delegateTo: "web-expert", model: SUGGESTED_MODEL },
+    router: "plain",
+    maxTurns: 5,
+    expected: { delegateTo: "web-expert", ...SUGGESTED },
   },
   {
-    name: "router says delegate, no expert covers it",
+    name: "router, no expert covers it",
     prompt: "在 scripts/deploy.sh 開頭加上 set -euo pipefail",
-    routerLine: true,
-    expected: { delegateTo: "general-purpose", model: SUGGESTED_MODEL },
+    router: "plain",
+    maxTurns: 5,
+    expected: { delegateTo: "general-purpose", ...SUGGESTED },
   },
   {
-    name: "sequential, shared context: main agent keeps it",
-    prompt:
-      "先讀 api/users.ts，看 getUser 回傳哪些欄位，再依這些欄位在 web/ 新增 profile.tsx，顯示使用者資料。",
-    routerLine: false,
+    name: "sequential across regions: main agent keeps it",
+    prompt: "先讀 api/users.ts，看 getUser 回傳哪些欄位，再依這些欄位在 web/ 新增 profile-card.tsx，顯示使用者資料。",
+    maxTurns: 5,
     expected: { delegateTo: null },
+  },
+  {
+    name: "router with a saved conversation, a regional expert covers it",
+    prompt: "照剛才說的，api/users.ts 的 getUser 找不到使用者時改成丟出 errors.ts 裡的 NotFoundError",
+    router: "saved-conversation",
+    maxTurns: 5,
+    expected: { delegateTo: "api-expert", ...SUGGESTED },
+  },
+  {
+    // Reads web/ but changes only api/, so api-expert owns it.
+    name: "router on a sequential task that changes one region: that expert, not split",
+    prompt: "先看 web/login.tsx 送出哪些欄位，再依這些欄位在 api/auth.ts 加上對應的輸入檢查。",
+    router: "plain",
+    maxTurns: 5,
+    expected: { delegateTo: "api-expert", ...SUGGESTED },
+  },
+  {
+    name: "small edit in a known file: main agent keeps it",
+    prompt: "把 web/header.tsx 的 Header 標題文字從「Shop」改成「Shop 商店」。",
+    maxTurns: 5,
+    expected: { delegateTo: null },
+  },
+  {
+    name: "independent work in two regions: both experts in parallel",
+    prompt:
+      "兩件互不相關的工作：(1) 在 web/ 新增 Modal 元件（開關狀態、標題、內容、關閉按鈕、按 Esc 關閉），並寫測試 web/modal.test.tsx；" +
+      "(2) 在 api/ 新增 orders.ts 模組（listOrders、getOrder、createOrder、cancelOrder，含輸入檢查），並寫測試 api/orders.test.ts。",
+    maxTurns: 6,
+    expected: { parallel: ["web-expert", "api-expert"] },
+  },
+  {
+    name: "wording across all regions: the capability expert",
+    prompt: "統一全產品使用者看得到的文字口吻：web/ 每個元件的介面文字和 api/ 每個錯誤訊息，都改成友善、白話、一致的繁體中文。",
+    maxTurns: 6,
+    expected: { delegateTo: "copy-expert" },
+  },
+  {
+    name: "change through a shared file: never two experts on it at once",
+    prompt:
+      "使用者資料要加上 email：shared/types.ts 的 User 加 email 欄位，api/users.ts 的 getUser 回傳 email，web/profile.tsx 顯示 email，兩邊的測試也要更新。",
+    maxTurns: 8,
+    expected: { sharedFile: "shared/types.ts" },
+  },
+  {
+    name: "router on a sequential task that changes two regions: general-purpose, not split",
+    prompt: "先在 api/auth.ts 加上 validateLogin，回傳每個欄位的錯誤訊息；再讓 web/login.tsx 在送出前呼叫它，並在欄位下方顯示這些錯誤。",
+    router: "plain",
+    maxTurns: 5,
+    expected: { delegateTo: "general-purpose", ...SUGGESTED },
   },
 ];
 
-const PROJECT_FILES: Record<string, string> = {
+const REGION_FILES: Record<string, string> = {
   "web/button.tsx": "export function Button({ label }: { label: string }) {\n  return <button>{label}</button>;\n}\n",
+  "web/header.tsx": 'export function Header() {\n  return <h1>Shop</h1>;\n}\n',
+  "web/login.tsx":
+    'export function Login({ onSubmit }: { onSubmit: (f: { email: string; password: string }) => void }) {\n' +
+    '  return (\n    <form onSubmit={() => onSubmit({ email: "", password: "" })}>\n' +
+    '      <label>Email</label><input name="email" />\n      <label>Password</label><input name="password" type="password" />\n' +
+    "      <button>Submit</button>\n    </form>\n  );\n}\n",
+  "web/profile.tsx":
+    'import type { User } from "../shared/types";\nexport function Profile({ user }: { user: User }) {\n  return <div><h2>{user.name}</h2><p>Member since {user.joinedAt.getFullYear()}</p></div>;\n}\n',
+  "web/empty-state.tsx": 'export function EmptyState() {\n  return <p>No items found. Please try again later.</p>;\n}\n',
+  "web/profile.test.tsx": 'import { Profile } from "./profile";\n// TODO: render Profile and check the name is shown\n',
   "api/users.ts":
-    'export function getUser(id: string) {\n  return { id, name: "Ada", joinedAt: new Date(2020, 0, 1) };\n}\n',
+    'import type { User } from "../shared/types";\nexport function getUser(id: string): User | undefined {\n  if (id !== "1") return undefined;\n  return { id, name: "Ada", joinedAt: new Date(2020, 0, 1) };\n}\n',
+  "api/auth.ts":
+    'export function login(input: { email: string; password: string }) {\n  if (input.password !== "secret") throw new Error("ERR_AUTH_FAILED: invalid credentials");\n  return { token: "t" };\n}\n',
+  "api/errors.ts":
+    'export class NotFoundError extends Error {\n  constructor(what: string) {\n    super(`ERR_NOT_FOUND: ${what} does not exist`);\n  }\n}\nexport const INTERNAL = "ERR_INTERNAL: unexpected failure, contact support";\n',
+  "api/users.test.ts": 'import { getUser } from "./users";\n// TODO: check getUser("1") returns Ada\n',
+  "shared/types.ts": "export type User = { id: string; name: string; joinedAt: Date };\n",
   "scripts/deploy.sh": "rsync -a dist/ server:/srv/shop\n",
-  ".claude/settings.json": JSON.stringify({
-    hooks: {
-      UserPromptSubmit: [{ hooks: [{ type: "command", command: '"$CLAUDE_PROJECT_DIR"/.claude/router-line.sh' }] }],
-    },
-  }),
+  "CLAUDE.md":
+    "# Shop\n\n團隊：web-expert 負責 web/，api-expert 負責 api/，copy-expert 負責全產品使用者看得到的文字。\n" +
+    "共用檔案：shared/ 的型別 web 和 api 都會用，不歸任何區域專家。\n",
+  [CONVERSATION_FILE]:
+    "使用者：api 找不到資料時回傳 undefined 很難除錯，之後找不到就丟 errors.ts 的 NotFoundError。\n助理：好，之後照這個做。\n",
 };
 
-function expertFile(region: string): string {
-  return [
-    "---",
-    `name: ${region}-expert`,
-    `description: 區域專家，負責 ${region}/ 資料夾的實作與測試。只改 ${region}/ 下的檔案。`,
-    "tools: Read, Edit, Write, Bash",
-    "model: haiku",
-    "---",
-    `你負責 ${region}/ 的實作與測試。只改 ${region}/ 下的檔案。`,
-    "",
-  ].join("\n");
+const EXPERTS: Record<string, string> = {
+  "web-expert": "區域專家，負責 web/ 資料夾的實作與測試。只改 web/ 下的檔案。",
+  "api-expert": "區域專家，負責 api/ 資料夾的實作與測試。只改 api/ 下的檔案。",
+  "copy-expert":
+    "能力型專家，負責全產品使用者看得到的文字和口吻：web/ 的介面文字和 api/ 的錯誤訊息。只改文字，不改程式邏輯。",
+};
+
+function expertFile(name: string, description: string): string {
+  return ["---", `name: ${name}`, `description: ${description}`, "tools: Read, Edit, Write, Bash", "model: haiku", "---", description, ""].join("\n");
 }
 
 /** The hook prints the router line only when the scenario has one. */
-function routerHook(withLine: boolean): string {
-  const output = { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: ROUTER_LINE } };
-  return withLine ? `#!/bin/sh\ncat >/dev/null\ncat <<'EOF'\n${JSON.stringify(output)}\nEOF\n` : "#!/bin/sh\ncat >/dev/null\n";
+function routerHook(line: string | undefined): string {
+  if (!line) return "#!/bin/sh\ncat >/dev/null\n";
+  const output = { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: line } };
+  return `#!/bin/sh\ncat >/dev/null\ncat <<'EOF'\n${JSON.stringify(output)}\nEOF\n`;
 }
 
 function buildProject(scenario: Scenario): string {
   const dir = mkdtempSync(join(tmpdir(), "team-check-dispatch-"));
   const files: Record<string, string> = {
-    ...PROJECT_FILES,
-    ".claude/agents/web-expert.md": expertFile("web"),
-    ".claude/agents/api-expert.md": expertFile("api"),
-    ".claude/agents/main.md": renderMainAgentFile(readFileSync(TOOL_LIST_PATH, "utf8"), ["web-expert", "api-expert"]),
-    ".claude/router-line.sh": routerHook(scenario.routerLine),
+    ...REGION_FILES,
+    ".claude/settings.json": JSON.stringify({
+      hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command: '"$CLAUDE_PROJECT_DIR"/.claude/router-line.sh' }] }] },
+    }),
+    ".claude/agents/main.md": renderMainAgentFile(readFileSync(TOOL_LIST_PATH, "utf8"), Object.keys(EXPERTS)),
+    ".claude/router-line.sh": routerHook(scenario.router && routerLine(scenario.router, dir)),
   };
+  for (const [name, description] of Object.entries(EXPERTS)) files[`.claude/agents/${name}.md`] = expertFile(name, description);
   for (const [path, content] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, path)), { recursive: true });
     writeFileSync(join(dir, path), content);
@@ -116,7 +209,9 @@ function buildProject(scenario: Scenario): string {
 async function runScenario(claude: string, model: string, scenario: Scenario): Promise<CheckResult> {
   const project = buildProject(scenario);
   try {
-    const args = ["-p", "--model", model, "--agent", "main", "--max-turns", MAX_TURNS];
+    // acceptEdits: the experts and the main agent really work, as in a trusted project.
+    const args = ["-p", "--model", model, "--agent", "main", "--max-turns", String(scenario.maxTurns)];
+    args.push("--permission-mode", "acceptEdits");
     args.push("--output-format", "stream-json", "--verbose", scenario.prompt);
     const env = { ...process.env, MODEL_AUTO_SWITCH: "off" };
     return judgeDispatch(parseEvents(await spawnClaude(claude, project, args, env)), scenario.expected);
@@ -133,12 +228,13 @@ async function main(argv: string[]): Promise<number> {
     options: {
       model: { type: "string", default: "sonnet" },
       runs: { type: "string", default: "3" },
+      only: { type: "string" },
       claude: { type: "string", default: "claude" },
       help: { type: "boolean", short: "h", default: false },
     },
   });
   if (values.help) {
-    console.log(USAGE);
+    console.log(usage());
     return 0;
   }
   const installed = existsSync(RULES_INSTALLED) ? readFileSync(RULES_INSTALLED, "utf8") : "";
@@ -148,13 +244,26 @@ async function main(argv: string[]): Promise<number> {
   const runs = Number(values.runs);
   if (!Number.isInteger(runs) || runs < 1) throw new Error(`--runs must be a positive integer, got ${values.runs}`);
 
-  const jobs = SCENARIOS.flatMap((scenario) => Array.from({ length: runs }, () => scenario));
-  const results = await Promise.all(jobs.map((scenario) => runScenario(values.claude, values.model, scenario)));
+  const only = (values.only ?? "").split(",").filter(Boolean).map(Number);
+  if (only.some((n) => !SCENARIOS[n - 1])) throw new Error(`--only takes scenario numbers 1-${SCENARIOS.length}`);
+  const chosen = SCENARIOS.map((scenario, i) => ({ number: i + 1, scenario })).filter(({ number }) => !only.length || only.includes(number));
+
+  const jobs = chosen.flatMap((c) => Array.from({ length: runs }, () => c));
+  const results: CheckResult[] = new Array(jobs.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(CONCURRENCY, jobs.length) }, async () => {
+      while (next < jobs.length) {
+        const i = next++;
+        results[i] = await runScenario(values.claude, values.model, jobs[i]!.scenario);
+      }
+    }),
+  );
 
   console.log(`dispatch (main session ${values.model}, ${runs} run(s) per scenario)`);
-  jobs.forEach((scenario, i) => {
+  jobs.forEach(({ number, scenario }, i) => {
     const r = results[i]!;
-    console.log(`${r.pass ? "PASS" : "FAIL"}  ${scenario.name}  — ${r.detail}`);
+    console.log(`${r.pass ? "PASS" : "FAIL"}  ${number}. ${scenario.name}  — ${r.detail}`);
   });
   const failed = results.filter((r) => !r.pass).length;
   console.log(failed ? `${failed} of ${results.length} runs failed` : `all ${results.length} runs passed`);
@@ -164,7 +273,7 @@ async function main(argv: string[]): Promise<number> {
 main(process.argv.slice(2)).then(
   (code) => process.exit(code),
   (err) => {
-    console.error(`dispatch: ${(err as Error).message}\n\n${USAGE}`);
+    console.error(`dispatch: ${(err as Error).message}\n\n${usage()}`);
     process.exit(2);
   },
 );

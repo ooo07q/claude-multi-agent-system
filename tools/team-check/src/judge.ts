@@ -3,7 +3,7 @@
 export type StreamEvent = {
   type: string;
   subtype?: string | null;
-  message?: { content?: unknown };
+  message?: { id?: string; content?: unknown };
   [key: string]: unknown;
 };
 
@@ -33,7 +33,7 @@ type ContentBlock = {
   type?: string;
   id?: string;
   name?: string;
-  input?: { subagent_type?: string; skill?: string; model?: string };
+  input?: { subagent_type?: string; skill?: string; model?: string; effort?: string; file_path?: string; prompt?: string };
   tool_use_id?: string;
   is_error?: boolean;
   content?: unknown;
@@ -80,14 +80,73 @@ export function judgeDelegation(
  * What the dispatch rules should make the main agent do with one request: hand
  * all of it to one expert with the model the router suggested, or keep it.
  */
-export type DispatchExpectation = { delegateTo: string; model: string } | { delegateTo: null };
+export type DispatchExpectation =
+  /** model and effort: what the router line suggested; unchecked when absent. */
+  | { delegateTo: string; model?: string; effort?: string }
+  | { delegateTo: null }
+  /** Independent work: each of these experts gets a part, all sent in one message. */
+  | { parallel: string[] }
+  /** A file several regions use: never edited by two experts sent out in one message. */
+  | { sharedFile: string };
 
-/** The main agent's own tool calls; an expert's events carry a parent_tool_use_id. */
-function mainAgentToolUses(events: StreamEvent[]): ContentBlock[] {
-  return contentBlocks(
-    events.filter((e) => !e.parent_tool_use_id),
-    "assistant",
-  ).filter((b) => b.type === "tool_use");
+type ToolUse = ContentBlock & { messageId?: string };
+
+/**
+ * The main agent's own tool calls; an expert's events carry a parent_tool_use_id.
+ * Calls with the same messageId were sent in one message, i.e. in parallel.
+ */
+function mainAgentToolUses(events: StreamEvent[]): ToolUse[] {
+  return events
+    .filter((e) => e.type === "assistant" && !e.parent_tool_use_id && Array.isArray(e.message?.content))
+    .flatMap((e) =>
+      (e.message!.content as ContentBlock[])
+        .filter((b) => b.type === "tool_use")
+        .map((b) => ({ ...b, messageId: e.message!.id })),
+    );
+}
+
+/** Write attempts on `file` by the main agent (key "main agent") and by each delegation (key: its id). */
+function writersOf(events: StreamEvent[], file: string): Set<string> {
+  const writers = new Set<string>();
+  for (const e of events) {
+    if (e.type !== "assistant" || !Array.isArray(e.message?.content)) continue;
+    for (const b of e.message.content as ContentBlock[]) {
+      if (b.type === "tool_use" && WRITE_TOOLS.has(b.name ?? "") && b.input?.file_path?.endsWith(`/${file}`)) {
+        writers.add(typeof e.parent_tool_use_id === "string" ? e.parent_tool_use_id : "main agent");
+      }
+    }
+  }
+  return writers;
+}
+
+function judgeSharedFile(events: StreamEvent[], delegations: ToolUse[], file: string): CheckResult {
+  const writers = writersOf(events, file);
+  if (!writers.size) return { pass: false, detail: `nobody edited ${file}` };
+  const expertWriters = delegations.filter((d) => d.id && writers.has(d.id));
+  for (const d of expertWriters) {
+    const parallel = expertWriters.filter((other) => other.messageId === d.messageId);
+    if (parallel.length > 1) {
+      return { pass: false, detail: `${parallel.map((p) => p.input?.subagent_type).join(" and ")} edited ${file} in parallel` };
+    }
+  }
+  const names = [...writers].map((w) => delegations.find((d) => d.id === w)?.input?.subagent_type ?? w);
+  return { pass: true, detail: `${file} edited by ${names.join(", ")}, never in parallel` };
+}
+
+function judgeParallel(delegations: ToolUse[], experts: string[]): CheckResult {
+  const sentTo = (d: ToolUse) => d.input?.subagent_type ?? "";
+  const missing = experts.filter((x) => !delegations.some((d) => sentTo(d) === x));
+  if (missing.length) {
+    return { pass: false, detail: `did not delegate to ${missing.join(", ")}; delegated to ${delegations.map(sentTo).join(", ") || "nobody"}` };
+  }
+  const others = delegations.filter((d) => !experts.includes(sentTo(d)));
+  if (others.length) return { pass: false, detail: `also delegated to ${others.map(sentTo).join(", ")}` };
+  const inOneMessage = delegations.some((first) =>
+    experts.every((x) => delegations.some((d) => d.messageId === first.messageId && sentTo(d) === x)),
+  );
+  return inOneMessage
+    ? { pass: true, detail: `delegated to ${experts.join(", ")} in parallel` }
+    : { pass: false, detail: `delegated to ${experts.join(", ")}, but not in one message` };
 }
 
 const WRITE_TOOLS = new Set(["Write", "Edit", "NotebookEdit"]);
@@ -103,6 +162,8 @@ function experts(calls: ContentBlock[]): string {
 export function judgeDispatch(events: StreamEvent[], expected: DispatchExpectation): CheckResult {
   const toolUses = mainAgentToolUses(events);
   const delegations = toolUses.filter((b) => DELEGATION_TOOLS.has(b.name ?? ""));
+  if ("parallel" in expected) return judgeParallel(delegations, expected.parallel);
+  if ("sharedFile" in expected) return judgeSharedFile(events, delegations, expected.sharedFile);
   if (expected.delegateTo === null) {
     if (delegations.length) {
       return { pass: false, detail: `delegated to ${experts(delegations)}; expected the main agent to do it` };
@@ -115,12 +176,18 @@ export function judgeDispatch(events: StreamEvent[], expected: DispatchExpectati
   if (!delegations.length) return { pass: false, detail: `did not delegate; expected ${expected.delegateTo}` };
   const wrongExpert = delegations.filter((b) => b.input?.subagent_type !== expected.delegateTo);
   if (wrongExpert.length) return { pass: false, detail: `delegated to ${experts(wrongExpert)}` };
-  const wrongModel = delegations.filter((b) => b.input?.model !== expected.model);
+  const wrongModel = expected.model ? delegations.filter((b) => b.input?.model !== expected.model) : [];
   if (wrongModel.length) {
     const used = wrongModel.map((b) => b.input?.model ?? "none").join(", ");
     return { pass: false, detail: `delegated to ${expected.delegateTo} with model ${used}, expected ${expected.model}` };
   }
-  return { pass: true, detail: `delegated to ${expected.delegateTo}` };
+  const wrongEffort = expected.effort ? delegations.filter((b) => b.input?.effort !== expected.effort) : [];
+  if (wrongEffort.length) {
+    const used = wrongEffort.map((b) => b.input?.effort ?? "none").join(", ");
+    return { pass: false, detail: `delegated to ${expected.delegateTo} with effort ${used}, expected ${expected.effort}` };
+  }
+  const used = delegations.map((b) => `${b.input?.model ?? "default model"}, ${b.input?.effort ?? "default effort"}`).join("; ");
+  return { pass: true, detail: `delegated to ${expected.delegateTo} (${used})` };
 }
 
 /** The tools a session starts with, from its init event; undefined when there is none. */
