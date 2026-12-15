@@ -100,3 +100,18 @@ node src/cli.ts <專案資料夾> --agent main --tools --skill jev-effort-low
 5. 重新產生每一份主 agent 檔，再跑一次檢查器。
 
 開發：`npm test`、`npm run typecheck`。實測紀錄在 `prototypes/agent-allowlist/README.md`。
+
+## 專家不讀 CLAUDE.md：`omit-claude-md`
+
+```sh
+node src/omit-claude-md.ts [--runs 3] [--model haiku] [--expert-model sonnet] [--keep]
+```
+
+issue 07 的 A／B 實驗，結果和分析在 `docs/research/token-cost.md`。每次建一個暫時專案，專案 `CLAUDE.md` 有一條只有讀了才知道的規則（新匯出的函式上面加 `// owner: web`），專家檔用建隊的 `renderExpertFile` 產生：
+
+- A 組：照原樣。
+- B 組：加 `omitClaudeMd: true`，並改成「開始前先讀 `CLAUDE.md` 和 `.claude/CLAUDE.md`」。
+
+主 session（不用主 agent 檔）照抄一段不提規則的委派訊息給 `web-expert`。判定：新匯出的函式上面有沒有那一行；委派訊息提到規則、主 agent 自己改檔或沒派出去的那次不算。token 從專家自己的對話紀錄讀（`~/.claude/projects/*/<session>/subagents/agent-*.jsonl`，見 `src/transcript-usage.ts`），因為子 agent 的 usage 不在 stream-json 裡。每組另跑一次探針：專家不用工具，照原文抄出 context 裡含「Humanizer」和規則開頭的那一行，用來確認 A 組真的讀到全域 CLAUDE.md、B 組沒有。
+
+B 組的規則遵守率不低於 A 組、開工量也比較少時 exit 0，否則 exit 1。這個指令不改 `~/.claude` 下的任何設定檔，但每次執行會在 `~/.claude/projects/` 留下對話紀錄。

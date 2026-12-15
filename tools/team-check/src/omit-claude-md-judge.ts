@@ -1,0 +1,59 @@
+// Judges for the omitClaudeMd experiment (omit-claude-md.ts): did the expert
+// follow a rule that only the project CLAUDE.md states, and did the main agent
+// leak that rule into the brief.
+
+import { DELEGATION_TOOLS, type CheckResult, type StreamEvent } from "./judge.ts";
+
+export const OWNER_LINE = "// owner: web";
+
+const EXPORTED = /^export\s+(?:async\s+)?(?:function\s*\*?\s*(\w+)|const\s+(\w+)\s*(?::[^=]+)?=\s*(?:async\s*)?(?:\(|function))/;
+
+/** Exported functions of a source file, each with the nearest non-blank line above it. */
+function exportedFunctions(source: string): Map<string, string> {
+  const lines = source.split("\n");
+  const found = new Map<string, string>();
+  lines.forEach((line, i) => {
+    const m = EXPORTED.exec(line);
+    if (!m) return;
+    let j = i - 1;
+    while (j >= 0 && !lines[j].trim()) j--;
+    found.set(m[1] ?? m[2], j >= 0 ? lines[j].trim() : "");
+  });
+  return found;
+}
+
+/** Every exported function added between before and after has the owner line right above it. */
+export function judgeOwnerRule(before: string, after: string): CheckResult {
+  const old = exportedFunctions(before);
+  const added = [...exportedFunctions(after)].filter(([name]) => !old.has(name));
+  if (!added.length) return { pass: false, detail: "no new exported function: the expert did not do the task" };
+  const missing = added.filter(([, above]) => above !== OWNER_LINE).map(([name]) => name);
+  const names = added.map(([name]) => name).join(", ");
+  return missing.length
+    ? { pass: false, detail: `no owner line above ${missing.join(", ")} (new: ${names})` }
+    : { pass: true, detail: `owner line above ${names}` };
+}
+
+type Block = { type?: string; id?: string; name?: string; input?: { subagent_type?: string; prompt?: string; file_path?: string } };
+
+/** Tool calls the main agent made itself (an expert's events carry parent_tool_use_id). */
+function mainToolUses(events: StreamEvent[]): Block[] {
+  return events
+    .filter((e) => e.type === "assistant" && !e.parent_tool_use_id && Array.isArray(e.message?.content))
+    .flatMap((e) => (e.message!.content as Block[]).filter((b) => b.type === "tool_use"));
+}
+
+/**
+ * A run counts only if the main agent handed the work to the expert, did not
+ * edit files itself, and did not pass the project rule on in the brief.
+ */
+export function judgeBrief(events: StreamEvent[], expert: string): CheckResult {
+  const uses = mainToolUses(events);
+  const call = uses.find((b) => DELEGATION_TOOLS.has(b.name ?? "") && b.input?.subagent_type === expert);
+  if (!call) return { pass: false, detail: `the main agent never delegated to ${expert}` };
+  const edits = uses.filter((b) => b.name === "Write" || b.name === "Edit" || b.name === "NotebookEdit");
+  if (edits.length) return { pass: false, detail: `the main agent edited ${edits.map((b) => b.input?.file_path).join(", ")} itself` };
+  const prompt = call.input?.prompt ?? "";
+  if (/owner/i.test(prompt)) return { pass: false, detail: `the brief mentions the rule: ${prompt}` };
+  return { pass: true, detail: "the brief does not mention the rule" };
+}

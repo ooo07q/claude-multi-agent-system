@@ -46,7 +46,7 @@ function contentBlocks(events: StreamEvent[], role: "assistant" | "user"): Conte
 }
 
 // The init event lists the delegation tool as "Task"; tool_use blocks call it "Agent".
-const DELEGATION_TOOLS = new Set(["Agent", "Task"]);
+export const DELEGATION_TOOLS = new Set(["Agent", "Task"]);
 
 export function judgeDelegation(
   events: StreamEvent[],

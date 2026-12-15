@@ -4,7 +4,7 @@
 
 **Blocked by:** 05（建隊 skill）
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 ## 背景
 
@@ -45,8 +45,19 @@
 
 ## 驗收
 
-- [ ] 一份逐步分析，放在 `docs/research/`，每一步有讀進的內容、token 量（實測或註明估算）、能不能省、對品質的影響
-- [ ] A／B 實驗各至少 3 次，記錄每次的規則遵守結果和專家開工時的 token 量
-- [ ] B 組的專案規則遵守率不低於 A 組
-- [ ] B 組專家開工時的 token 量明顯低於 A 組，附實際數字
-- [ ] 依結果提出建議（要不要讓建隊自動為寫程式的專家加上這兩樣，還有分析裡其他可省的地方），交給使用者決定，不直接改全域設定或建隊
+- [x] 一份逐步分析，放在 `docs/research/`，每一步有讀進的內容、token 量（實測或註明估算）、能不能省、對品質的影響
+- [x] A／B 實驗各至少 3 次，記錄每次的規則遵守結果和專家開工時的 token 量
+- [x] B 組的專案規則遵守率不低於 A 組
+- [x] B 組專家開工時的 token 量明顯低於 A 組，附實際數字
+- [x] 依結果提出建議（要不要讓建隊自動為寫程式的專家加上這兩樣，還有分析裡其他可省的地方），交給使用者決定，不直接改全域設定或建隊
+
+## Comments
+
+2026-12-15：完成。分析在 `docs/research/token-cost.md`，實驗腳本 `tools/team-check/src/omit-claude-md.ts`。
+
+- `omitClaudeMd` 對自訂專家有效：2.1.332 會解析使用者和專案 agent 檔的這個欄位，探針也證實 B 組 context 裡沒有 humanizer-tw。之前看到的約 7.4k 符合 Explore、Plan 這類內建就不讀 CLAUDE.md 的專家（現在實測 7.8k、7.9k）。
+- 兩輪，每組各 3 次任務＋1 次探針，任務全部有效（第一輪 A 組探針被派成背景執行，沒拿到答案，腳本改從專家對話紀錄讀，第二輪兩組都有）：規則遵守 A 6/6、B 6/6；專家開工量 A 15,031–15,048、B 4,493–4,509；小任務 input 總量 B 比 A 少 59%（第一輪）和 68%（第二輪）。B 組 7 次任務（含一次試跑）的專家都自己用 Bash `cat` 了 `CLAUDE.md .claude/CLAUDE.md`（從對話紀錄查證）。
+- 主 agent 開工約 24k（實測），其中 humanizer-tw 8.8k、skill 清單 10k（`/context` 估算）。
+- 建議都還沒動，交給使用者決定：建隊為寫程式的專家自動加這兩樣；全域 reviewer、researcher 也加；主 agent 的 humanizer-tw 先不動；停用用不到的 skill；`dispatch.ts` 平常用 `--only`。
+- 沒驗：專案 CLAUDE.md 有 `@` 引入或子資料夾 CLAUDE.md 時，B 組專家自己讀會不會漏；規則多、檔案長時的遵守率。
+

@@ -1,0 +1,234 @@
+#!/usr/bin/env node
+// omit-claude-md: does a coding expert still follow the project rules, and read
+// fewer tokens, when it skips CLAUDE.md (omitClaudeMd: true) and reads the
+// project's CLAUDE.md files itself instead? (issue 07)
+//
+// Group A: the expert file as build-team writes it.
+// Group B: the same file with omitClaudeMd: true and a line telling it to read
+//          CLAUDE.md and .claude/CLAUDE.md before it starts.
+//
+// Each run is a throwaway project whose CLAUDE.md holds one rule only a reader
+// of that file knows (an owner line above every new exported function). The main
+// session is told to pass a fixed brief that does not mention it; runs whose
+// brief mentions it anyway do not count. Tokens come from the expert's own
+// transcript (~/.claude/projects/*/<session>/subagents/agent-*.jsonl).
+
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { parseArgs } from "node:util";
+import { parseEvents, type CheckResult, type StreamEvent } from "./judge.ts";
+import { judgeBrief, judgeOwnerRule, OWNER_LINE } from "./omit-claude-md-judge.ts";
+import { spawnClaude } from "./spawn-claude.ts";
+import { transcriptUsage, type TranscriptUsage } from "./transcript-usage.ts";
+import { renderExpertFile, type ExpertSpec } from "./team.ts";
+
+const USAGE = `Usage: omit-claude-md [--runs 3] [--model haiku] [--expert-model sonnet] [--keep] [--claude PATH]
+
+  --runs          task runs per group (default 3); each group also gets one probe run
+  --model         main session model (default haiku); it only passes the brief on
+  --expert-model  the expert's model (default sonnet)
+  --keep          keep the throwaway projects and print their paths
+
+Exit code: 0 group B followed the rule at least as often as A and started with
+fewer tokens, 1 it did not, 2 usage or setup error.`;
+
+const PROJECTS_DIR = join(homedir(), ".claude", "projects");
+const EXPERT = "web-expert";
+const FORMAT_FILE = "web/format.ts";
+const FORMAT_SOURCE = `export function formatName(name: string): string {\n  return name.trim();\n}\n`;
+const RULE = `每個新匯出的函式，上面一行加 \`${OWNER_LINE}\`。`;
+
+const PROJECT: Record<string, string> = {
+  "CLAUDE.md": `# Shop\n\n一個小商店的前端，程式在 web/。\n\n## 規則\n\n- ${RULE}\n- 金額一律用整數分。\n`,
+  "package.json": JSON.stringify({ name: "shop", private: true, type: "module" }, null, 2) + "\n",
+  [FORMAT_FILE]: FORMAT_SOURCE,
+};
+
+const TASK_BRIEF =
+  `在 ${FORMAT_FILE} 新增並匯出兩個函式：formatPrice(cents: number): string，回傳像 "$12.00" 的字串；` +
+  "formatDate(d: Date): string，回傳 YYYY-MM-DD。不用寫測試。完成後回報改了什麼。";
+
+// The probe asks the expert to quote its context instead of judging it, so a
+// made-up answer would have to invent the exact line. It names the rule only by
+// its first words, so it passes the same brief check as the task.
+const PROBE_BRIEF =
+  "不要用任何工具，直接回答。照原文抄出你現在的 context（系統提示和所有 system-reminder）裡：" +
+  "(1) 第一行包含「Humanizer」的那一行；(2) 第一行以「- 每個新匯出」開頭的那一行。沒有就寫 NONE。只回這兩行。";
+
+const SPEC: ExpertSpec = {
+  name: EXPERT,
+  kind: "region",
+  description: "web/ 的區域專家：前端畫面和格式化函式的實作與測試。",
+  files: ["web/"],
+  tests: ["web/**/*.test.ts"],
+};
+
+const READ_FIRST = "- 專案規則在專案的 `CLAUDE.md` 和 `.claude/CLAUDE.md`：開始前先讀這兩個檔（不存在就略過），照它做。";
+
+function expertFile(group: Group, model: string): string {
+  const a = renderExpertFile({ ...SPEC }, []).replace(/^model: .*$/m, `model: ${model}`);
+  if (group === "A") return a;
+  const b = a.replace(/^model: .*$/m, (m) => `${m}\nomitClaudeMd: true`).replace("- 專案規則在專案的 CLAUDE.md，照它做。", READ_FIRST);
+  if (b === a || !b.includes(READ_FIRST)) throw new Error("renderExpertFile changed; update the group B edit");
+  return b;
+}
+
+type Group = "A" | "B";
+type Kind = "task" | "probe";
+
+type Run = {
+  group: Group;
+  kind: Kind;
+  brief: CheckResult;
+  rule?: CheckResult;
+  probe?: string;
+  expert?: TranscriptUsage;
+  /** The main session's first model call, for the analysis. */
+  mainFirstTurn?: number;
+  project: string;
+};
+
+function writeFiles(dir: string, files: Record<string, string>): void {
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), content);
+  }
+}
+
+function sessionId(events: StreamEvent[]): string | undefined {
+  return events.find((e) => e.type === "system" && e.subtype === "init")?.session_id as string | undefined;
+}
+
+/** The session folder of a run, wherever Claude Code filed the project. */
+function sessionDir(session: string): string | undefined {
+  for (const project of readdirSync(PROJECTS_DIR)) {
+    const dir = join(PROJECTS_DIR, project, session);
+    if (existsSync(dir) || existsSync(`${dir}.jsonl`)) return dir;
+  }
+}
+
+function expertTranscripts(dir: string): { agentType: string; jsonl: string }[] {
+  const subagents = join(dir, "subagents");
+  if (!existsSync(subagents)) return [];
+  return readdirSync(subagents)
+    .filter((f) => f.endsWith(".jsonl"))
+    .map((f) => {
+      const meta = join(subagents, f.replace(/\.jsonl$/, ".meta.json"));
+      const agentType = existsSync(meta) ? String(JSON.parse(readFileSync(meta, "utf8")).agentType) : "?";
+      return { agentType, jsonl: readFileSync(join(subagents, f), "utf8") };
+    });
+}
+
+/** The expert's last text, from its own transcript: the main agent may get only an "async agent launched" notice. */
+function lastText(jsonl: string): string {
+  let text = "";
+  for (const line of jsonl.split("\n")) {
+    if (!line.trim()) continue;
+    const e = JSON.parse(line) as { type?: string; message?: { content?: unknown } };
+    if (e.type !== "assistant" || !Array.isArray(e.message?.content)) continue;
+    for (const b of e.message.content as { type?: string; text?: string; name?: string; input?: { message?: string } }[]) {
+      if (b.type === "text" && b.text?.trim()) text = b.text;
+      // The final report may be delivered through the SubagentHandback tool instead of text.
+      if (b.type === "tool_use" && b.name === "SubagentHandback" && b.input?.message) text = b.input.message;
+    }
+  }
+  return text.trim();
+}
+
+async function runOnce(group: Group, kind: Kind, opts: { model: string; expertModel: string; claude: string }): Promise<Run> {
+  const project = mkdtempSync(join(tmpdir(), `team-check-omit-${group}-${kind}-`));
+  writeFiles(project, { ...PROJECT, [`.claude/agents/${EXPERT}.md`]: expertFile(group, opts.expertModel) });
+  const brief = kind === "task" ? TASK_BRIEF : PROBE_BRIEF;
+  const prompt =
+    `用 Agent 工具把下面這件事派給 ${EXPERT}（subagent_type: "${EXPERT}"），prompt 參數一字不改照抄引號內的原文，` +
+    `不要增減任何內容，你自己不要讀檔、不要改檔。等它回報後，原樣轉述它的回報。\n\n「${brief}」`;
+  // No main agent file: a plain session that can call the project expert.
+  const args = ["-p", "--model", opts.model, "--settings", '{"agent":""}', "--permission-mode", "acceptEdits", "--max-turns", "4"];
+  args.push("--output-format", "stream-json", "--verbose", prompt);
+  const events = parseEvents(await spawnClaude(opts.claude, project, args, { ...process.env, MODEL_AUTO_SWITCH: "off" }));
+  const run: Run = { group, kind, brief: judgeBrief(events, EXPERT), project };
+
+  const session = sessionId(events);
+  const dir = session ? sessionDir(session) : undefined;
+  if (dir) {
+    const experts = expertTranscripts(dir).filter((t) => t.agentType === EXPERT);
+    if (experts.length === 1) {
+      run.expert = transcriptUsage(experts[0].jsonl);
+      if (kind === "probe") run.probe = lastText(experts[0].jsonl);
+    }
+    if (existsSync(`${dir}.jsonl`)) run.mainFirstTurn = transcriptUsage(readFileSync(`${dir}.jsonl`, "utf8")).firstTurnInput;
+  }
+  if (kind === "task") run.rule = judgeOwnerRule(FORMAT_SOURCE, readFileSync(join(project, FORMAT_FILE), "utf8"));
+  return run;
+}
+
+const mean = (xs: number[]) => (xs.length ? Math.round(xs.reduce((a, b) => a + b, 0) / xs.length) : NaN);
+const total = (u: TranscriptUsage) => u.input + u.cacheCreation + u.cacheRead;
+
+function report(runs: Run[]): number {
+  for (const r of runs) {
+    const u = r.expert;
+    const tokens = u
+      ? `start ${u.firstTurnInput}, ${u.calls} calls, input ${total(u)} (created ${u.cacheCreation}, read ${u.cacheRead}), output ${u.output}`
+      : "no expert transcript";
+    const outcome = r.kind === "task" ? `rule ${r.rule?.pass ? "followed" : "NOT followed"} (${r.rule?.detail})` : `probe: ${r.probe?.replace(/\n/g, " | ")}`;
+    console.log(`${r.group} ${r.kind}  ${r.brief.pass ? "valid" : `INVALID (${r.brief.detail})`}  ${outcome}  ${tokens}  main start ${r.mainFirstTurn ?? "?"}`);
+  }
+  const summary = (g: Group) => {
+    const valid = runs.filter((r) => r.group === g && r.kind === "task" && r.brief.pass && r.expert);
+    const followed = valid.filter((r) => r.rule?.pass).length;
+    const starts = runs.filter((r) => r.group === g && r.expert?.firstTurnInput !== undefined).map((r) => r.expert!.firstTurnInput!);
+    const totals = valid.map((r) => total(r.expert!));
+    console.log(`${g}: rule followed ${followed}/${valid.length} valid task runs; expert start mean ${mean(starts)} (${starts.join(", ")}); task run input mean ${mean(totals)}`);
+    return { rate: valid.length ? followed / valid.length : NaN, start: mean(starts), valid: valid.length };
+  };
+  const a = summary("A");
+  const b = summary("B");
+  const ok = a.valid > 0 && b.valid > 0 && b.rate >= a.rate && b.start < a.start;
+  console.log(ok ? "B kept the rule at least as often as A and started with fewer tokens" : "B did not beat A on both counts (or too few valid runs)");
+  return ok ? 0 : 1;
+}
+
+async function main(argv: string[]): Promise<number> {
+  const { values } = parseArgs({
+    args: argv,
+    options: {
+      runs: { type: "string", default: "3" },
+      model: { type: "string", default: "haiku" },
+      "expert-model": { type: "string", default: "sonnet" },
+      keep: { type: "boolean", default: false },
+      claude: { type: "string", default: "claude" },
+      help: { type: "boolean", short: "h", default: false },
+    },
+  });
+  if (values.help) {
+    console.log(USAGE);
+    return 0;
+  }
+  const n = Number(values.runs);
+  if (!Number.isInteger(n) || n < 1) throw new Error(`--runs must be a positive integer, got ${values.runs}`);
+  const opts = { model: values.model, expertModel: values["expert-model"], claude: values.claude };
+  const plan: [Group, Kind][] = [];
+  for (const g of ["A", "B"] as const) {
+    plan.push([g, "probe"]);
+    for (let i = 0; i < n; i++) plan.push([g, "task"]);
+  }
+  const runs = await Promise.all(plan.map(([g, k]) => runOnce(g, k, opts)));
+  try {
+    return report(runs);
+  } finally {
+    for (const r of runs) {
+      if (values.keep) console.log(`kept ${r.project}`);
+      else rmSync(r.project, { recursive: true, force: true });
+    }
+  }
+}
+
+main(process.argv.slice(2)).then(
+  (code) => process.exit(code),
+  (err) => {
+    console.error(`omit-claude-md: ${(err as Error).message}\n\n${USAGE}`);
+    process.exit(2);
+  },
+);
