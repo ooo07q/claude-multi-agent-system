@@ -4,10 +4,21 @@
 
 **Blocked by:** 04（全域分派規則和 model 規則）、05（建隊 skill）
 
-**Status:** ready-for-human
+**Status:** resolved
 
-- [ ] Lumen 團隊通過團隊檢查器
-- [ ] UI 改版：主 agent 計畫平行派給各區域專家
-- [ ] 口吻統一：主 agent 計畫派給一位能力型專家
-- [ ] 整理與發布：主 agent 計畫自己做
-- [ ] 使用者判定結果，三題連同判定記成評估案例
+- [x] Lumen 團隊通過團隊檢查器
+- [x] UI 改版：主 agent 計畫平行派給各區域專家
+- [x] 口吻統一：主 agent 計畫派給一位能力型專家
+- [x] 整理與發布：主 agent 計畫自己做
+- [x] 使用者判定結果，三題連同判定記成評估案例
+
+## Comments
+
+2026-12-15：完成，使用者判定三題都對。
+
+- 團隊建在 `~/Documents/Lumen/.claude/`（外層，不是 `Lumen-App/`）：使用者都在外層開 Claude Code（Claude Code 的專案紀錄只有 `~/Documents/Lumen` 這一個）。外層不是 git repo，所以完全碰不到 `Lumen-App` 的 git 和還沒 commit 的改動。寫入 9 個檔，Lumen 的 `CLAUDE.md` 和程式碼都沒動。
+- 六位專家：map、note、shell、server、desktop 五位區域專家，加上能力型的 copy-expert。`kl.js` 查到十幾個畫面都用，改成共用檔。
+- 團隊檢查器：17 項全過。在團隊設定的暫存複本上跑，避免在 Lumen 留下對話紀錄（會干擾 `claude --continue`）。沒跑 `--unlisted-probe`：它會暫時在全域 `~/.claude/agents/` 放檔，使用者正在用的 Lumen session 看得到。
+- 三題的原文、預期、計畫和判定記在 `docs/evals/dispatch-cases.md`。執行時不存對話、用規劃模式、禁用寫檔、委派和 Bash，沒有寫出任何檔。
+- 交接檔的三件事寫的是舊路徑 `~/Lumen` 和「接著未提交的改版」，問的時候改寫過，原文記在評估案例裡。
+- 沒驗：使用者正在跑的 Lumen session 壓縮後會不會重讀 `.claude/CLAUDE.md`，然後去派它叫不到的專家。下次重開 Lumen 才會改用新的主 agent。
