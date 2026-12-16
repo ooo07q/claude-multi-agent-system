@@ -30,13 +30,13 @@
 | 專家清單（description） | 0.3k | 不必省 |
 | 全域 CLAUDE.md：分派規則 | 1.4k | 不能，主 agent 靠它分派 |
 | 全域 CLAUDE.md：引入的 humanizer-tw | 8.8k | 見下方 |
-| skill 清單 | 10k | 能：停用用不到的 plugin 或 skill。被停用的 skill 就不會被自動觸發 |
+| skill 清單 | `/context` 估 10k，實際送出的遠比這少（第 8.4 節：全部改成只列名字，開工量只少約 0.4k） | 不值得省（第 8.4 節） |
 | **合計（實測）** | **約 24k** | |
 
 各列是 `/context` 的估算，加起來約 26–27k，比實測多 2–3k。差在 `/context` 的估法（延後載入的工具那列是我依它只送名稱推的），沒有逐項實測，各列只當相對大小看。
 
 - **每一回合的累積**：之後每次呼叫都重讀整段對話。第一次呼叫寫入 cache（主 session 是 1 小時 cache，2 倍價），之後大部分是讀 cache（0.1 倍）。所以主 agent 的固定 24k 是每個 session 付一次寫入、之後每次呼叫付約 2.4k 等值。
-- **humanizer-tw 放在主 agent 的 8.8k**：主 agent 每次回答使用者都要照它寫，拿掉會直接影響回答品質。可以改成只在要寫中文時才用 Skill 載入，但「一般回答自動套用」就要靠主 agent 記得去載，這要另外做實驗才知道品質會不會掉。這次沒做，不建議現在動。
+- **humanizer-tw 放在主 agent 的 8.8k**：主 agent 每次回答使用者都要照它寫。改成要寫中文時才用 Skill 載入，實測反而更貴；完全拿掉能省，但品質差異要使用者判斷（第 8.3 節）。
 
 ## 2. 派出一位專家
 
@@ -135,15 +135,15 @@ input 合計裡 73–78% 是讀 cache，其餘幾乎都是寫入 cache。依此�
 可以省的地方：
 
 - `dispatch.ts` 用 `--only` 只跑改到的題目、降低 `--runs`。影響是統計比例變粗。
-- 團隊檢查（`cli.ts --allow/--deny`）只看委派成不成功，用不到全域 CLAUDE.md。如果有辦法讓這些 `-p` 不載入使用者 CLAUDE.md，每個 session 可少約 10k。`claude` 有沒有這種選項、會不會連帶改變判定，沒驗證。
+- 團隊檢查（`cli.ts --allow/--deny`）只看委派成不成功，用不到全域 CLAUDE.md。`claude --setting-sources project,local` 可以不載入使用者 CLAUDE.md，但也會一起拿掉使用者層的專家、主 agent 設定和 plugin，團隊檢查要驗的正是這些，所以不能用。
 - 本身已經省的：團隊檢查用 Haiku、`--max-turns 1`（第 7 節）。
 
 ## 6. 建議（交給使用者決定）
 
 1. **建隊時，寫程式的區域專家自動加上 `omitClaudeMd: true` 和「開始前先讀 `CLAUDE.md` 和 `.claude/CLAUDE.md`」。** 實驗支持：規則遵守 6/6 對 6/6，規則放在 `@` 引入的檔、子資料夾或長檔中間時也都是 3/3 對 3/3；開工量 15.0k → 4.5k，小任務 input 總量少 32–68%。那一行最好再加「要改某個資料夾的檔時，也讀那個資料夾裡的 `CLAUDE.md`」，因為子資料夾的規則目前要靠專家剛好用 Read 打開檔案才會附上（4.1 節）。改的是 `tools/team-check/src/team.ts` 的 `renderExpertFile`，已經建好的團隊要重新跑 `/build-team` 才會套用。能力型專家（例如口吻統一）要照寫作規則寫使用者看得到的文字，不加。
-2. **全域的 reviewer、researcher 也加同樣兩樣。** 它們的回報只交給主 agent，用不到寫作規則；每次派出可省約 10k。reviewer 需要專案規則來審查，所以一樣加「先讀專案 CLAUDE.md」。這兩位沒有另外做實驗，理由和寫程式的專家相同，風險較低；要更保險可以先用同一支腳本換專家跑一次。writer 不加，它要照寫作規則寫。
-3. **不建議現在動主 agent 的 humanizer-tw。** 它影響每一則回答的品質，要另外設計實驗。
-4. **skill 清單 10k**：停用確定用不到的 plugin 或 skill 可以直接省，影響只是那些 skill 不會自動觸發。要停哪些由使用者決定。
+2. **全域的 reviewer、researcher 也加同樣兩樣。** 它們的回報只交給主 agent，用不到寫作規則。實測（第 8.2 節）：兩位都 3/3 對 3/3，開工量 14.7k → 4.2k、15.1k → 4.7k，整件任務少 48%、60%。writer 不加，它要照寫作規則寫。
+3. **主 agent 的 humanizer-tw：「要用時才載入」不要做，「完全拿掉」要先由使用者盲評。** 實測（第 8.3 節）：要用時才載入讓中文對話的 input 多 71%；完全拿掉少 36%，但現有的自動檢查分不出品質差異。
+4. **skill 清單：不建議動。** 實測（第 8.4 節）：全部改成只列名字只省約 0.4k，pptx 的 skill 從 2/2 被用到變成 0/2。
 5. **檢查器**：`dispatch.ts` 照預設跑一次約 5.5M input token（估算，依 `--runs 1` 實測推算），平常用 `--only` 跑改到的題目，規則大改時才跑全部。
 
 ## 7. 第二輪：檢查器和真實分派的實測（2026-12-17）
@@ -175,3 +175,55 @@ input 合計裡 73–78% 是讀 cache，其餘幾乎都是寫入 cache。依此�
 
 - **dispatch 的主 session**：每題呼叫 model 3–6 次，每次約 24k 起跳。專家在背景跑完會叫醒主 session 再回報一次。判定只看主 agent 第一則訊息派給誰，但第 9 題要看誰改了共用檔，需要專家真的做完，所以不能一律提早停。
 - **build-team-check 的團隊檢查跑了兩遍**：skill 自己跑一次，檢查器為了獨立判定再跑一次。省掉其中一遍會少約一半探測，但會失去獨立判定。
+
+## 8. 第三輪：提早停、重用檢查結果、建議 2–4 的實測（2026-12-17）
+
+### 8.1 檢查器
+
+**dispatch `--stop-early`**：第 1、2、4、7、8 題考的是「派給誰、用什麼 model、是不是一起派」，這些都在主 agent 第一則委派訊息裡。加了這個選項，那則訊息確定送完（主 agent 的下一則訊息開始）就結束 session，不等專家做完、主 agent 回報。第 5、10 題考「不拆開」，主 agent 等第一位回來再派第二位正是要抓的錯，不提早停；第 3、6、9 題要看誰改了檔，也不停。
+
+- 一開始的停止條件是「委派呼叫拿到第一個結果」，結果第 7 題失敗。實測平行派兩位時，Claude Code 會先執行第一個呼叫，第二個呼叫出現在第一個結果之後（3 次裡 1 次），所以被提早停掉。改成等下一則訊息開始後才停。
+- 改正後，這 5 題各跑 2 次（同時開 `--omit-claude-md`）：9/10。失敗的是第 7 題的一次，紀錄顯示主 agent 送出的兩個 Agent 呼叫都沒填 `subagent_type`，Claude Code 把兩個都當成 general-purpose 執行，是主 agent 自己的失誤。
+- token（這 5 題，每輪合計）：原樣 934k，只開 `--omit-claude-md` 774k，兩個都開 376k（−60%）。推算整套 10 題從 1.84M 降到約 1.1M。
+
+**build-team-check `--reuse-skill-check`**：skill 在 `apply` 之後會自己跑團隊檢查，輸出是工具本身印的，不是模型的轉述。加了這個選項，第 2b 步直接採用那次輸出（要在 `apply` 之後、而且是「all N checks passed」）；skill 沒跑或沒過時，檢查器照舊自己跑一次。實測 5 步全過，一次從 1,121,811 降到 721,874（從最初的 1.69M 算起少 57%）。
+
+### 8.2 建議 2：reviewer、researcher 不讀全域 CLAUDE.md
+
+`omit-claude-md.ts --expert reviewer|researcher`。A 組是 `global/agents/` 裡的專家檔原樣，B 組加 `omitClaudeMd: true` 和 `READ_PROJECT_RULES`。兩組都拿掉 hook，因為專案層專家的 hook 在 `-p` 下本來就不會執行，這樣兩組條件一樣。
+
+| | 專案規則 | 遵守 A → B | 開工量 A → B | 任務 input 平均 A → B |
+| --- | --- | --- | --- | --- |
+| reviewer | 新匯出的函式要有 owner 行；審查的改動裡 formatDate 沒有 | 3/3 → 3/3（都指出 formatDate） | 14,713 → 4,226 | 30,499 → 16,007（−48%） |
+| researcher | 回答第一行以「結論：」開頭 | 3/3 → 3/3 | 15,140 → 4,651 | 31,453 → 12,641（−60%） |
+
+真實使用時，reviewer、researcher 有唯讀 hook，每個 Bash 指令要多走一輪。B 組如果用 Bash `cat` 讀 CLAUDE.md，會比這次多一點；用 Read 工具讀則不受影響。這部分沒測。
+
+### 8.3 建議 3：主 agent 的 humanizer-tw
+
+三種寫法在同樣條件下比較：`--setting-sources project,local`（不載入使用者設定），規則用 `--append-system-prompt-file` 放進去，humanizer-tw 放成暫時專案的 skill。A：分派規則＋寫作規則＋humanizer-tw 全文（現狀）。B：寫作規則改成「寫中文回答前先用 Skill 載入 humanizer-tw」。C：只有分派規則。三個中文寫作請求（解釋 prompt cache、寫產品簡介、給 code review 建議），每種各跑 2 次，Sonnet。
+
+| | deai-abby `check_rules.py` 命中 | 載入 skill | 開工量中位數 | 6 次 input 合計 |
+| --- | --- | --- | --- | --- |
+| A 常駐 | 0 | — | 25,987 | 155,936 |
+| B 要用時才載入 | 0 | 6/6 | 16,867 | 266,550（+71%） |
+| C 拿掉 | 1 | — | 16,597 | 99,600（−36%） |
+
+- B 每次回答中文都多一輪 Skill 呼叫，載入的內容之後每次呼叫都重讀，所以反而比較貴。這位使用者的對話都是中文，這個做法不會省。
+- `check_rules.py` 只比對字面用詞，三組幾乎都是 0；粗體、條列數量也接近。讀過的幾份回答，A 和 C 的結構和語氣差不多。這個樣本和這把尺分不出 humanizer-tw 常駐的效果，要判斷 C 可不可行，需要使用者盲評。
+
+### 8.4 建議 4：skill 清單只列名字
+
+設定 `skillOverrides` 可以讓單一 session 的 skill 只列名字（`name-only`），用 `--settings` 傳入，不動全域設定。四個該觸發 skill 的請求（去 AI 味、按鈕動畫、用 TDD 寫函式、做 pptx），`--agent main`、Sonnet，原樣和 `name-only` 各跑 2 次：
+
+| | 用到對的 skill | 開工量中位數 |
+| --- | --- | --- |
+| 原樣 | 4/8（TDD 2/2、pptx 2/2） | 24,346 |
+| `name-only` | 2/8（TDD 2/2、pptx 0/2） | 23,969 |
+
+- 實際只少約 0.4k。`/context` 估的 skill 清單 10k，和實際送出的量對不上，第 1 節的估算因此更正。
+- pptx 在 `name-only` 下沒用 skill，改用 Bash 自己做。去 AI 味和動畫兩題兩種設定都沒用 skill（前者主 agent 已經有 humanizer-tw 規則，直接改寫）。
+
+### 8.5 建議 5
+
+`dispatch.ts --only` 已經實際用過：第 10 題重跑 `--only 10 --runs 3` 只開 3 個 session，照預設跑完整一次是 30 個。

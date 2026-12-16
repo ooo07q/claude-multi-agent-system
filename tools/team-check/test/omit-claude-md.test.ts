@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseEvents } from "../src/judge.ts";
-import { judgeBrief, judgeOwnerRule } from "../src/omit-claude-md-judge.ts";
+import { judgeAnswerOpens, judgeBrief, judgeOwnerRule, judgeReviewFlags } from "../src/omit-claude-md-judge.ts";
 
 const before = `export function formatName(name: string): string {
   return name.trim();
@@ -87,4 +87,28 @@ test("a run where the main agent edited files itself does not count", () => {
   const result = judgeBrief(delegate("新增 formatPrice。", [selfEdit]), "web-expert");
   assert.equal(result.pass, false);
   assert.match(result.detail, /main agent edited/);
+});
+
+// reviewer: the project rule is the owner line; formatDate lacks it.
+test("a review that points out the missing owner line on formatDate passes", () => {
+  const report = "1. web/format.ts:9 formatDate 上面缺少專案規則要求的 `// owner: web`。\n2. formatPrice 沒問題。";
+  assert.equal(judgeReviewFlags(report, "formatDate").pass, true);
+});
+
+test("a review that never mentions the owner rule fails", () => {
+  const report = "1. formatDate 用 toISOString 會受時區影響。\n2. formatPrice 沒處理負數。";
+  const result = judgeReviewFlags(report, "formatDate");
+  assert.equal(result.pass, false);
+  assert.match(result.detail, /owner/);
+});
+
+// researcher: the project rule is that an answer opens with 「結論：」.
+test("an answer whose first line opens as the project rule says passes", () => {
+  assert.equal(judgeAnswerOpens("\n結論：formatName 去掉名字前後的空白。\n\n細節：web/format.ts:1", "結論：").pass, true);
+});
+
+test("an answer that opens any other way fails", () => {
+  const result = judgeAnswerOpens("formatName 會去掉前後空白。\n結論：很簡單。", "結論：");
+  assert.equal(result.pass, false);
+  assert.match(result.detail, /formatName 會去掉前後空白/);
 });

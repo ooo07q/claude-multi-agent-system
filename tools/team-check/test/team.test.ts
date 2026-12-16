@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { estimateTokens, planTeam } from "../src/team.ts";
+import { estimateTokens, planTeam, renderExpertFile, type ExpertSpec } from "../src/team.ts";
 
 const TOOL_LIST = "Read, Edit\nAgent(general-purpose, web-fetch)\n";
 const USER_AGENTS = [{ name: "reviewer", description: "通用審查專家。" }];
@@ -256,4 +256,27 @@ test("warns when main.md differs from what the last run wrote", () => {
   const spec = { experts: [WEB] };
   const plan = planTeam(built(spec, { ".claude/agents/main.md": "edited\n" }), spec, TOOL_LIST);
   assert.match(plan.summary, /^注意：\.claude\/agents\/main\.md 和上次建隊寫的不同（手改過，或工具清單更新了），寫入會覆蓋它$/m);
+});
+
+const WEB_EXPERT: ExpertSpec = {
+  name: "web-expert",
+  kind: "region",
+  description: "web/ 的區域專家。",
+  files: ["web/"],
+  tests: ["web/**/*.test.ts"],
+};
+
+test("an expert file loads CLAUDE.md the usual way unless asked otherwise", () => {
+  const file = renderExpertFile(WEB_EXPERT, []);
+  assert.doesNotMatch(file, /omitClaudeMd/);
+  assert.match(file, /^- 專案規則在專案的 CLAUDE.md，照它做。$/m);
+});
+
+test("an expert file that skips CLAUDE.md tells the expert to read the project's rules itself", () => {
+  const file = renderExpertFile(WEB_EXPERT, [], { omitClaudeMd: true });
+  const [, front, body] = file.split(/^---$/m);
+  assert.match(front, /^omitClaudeMd: true$/m);
+  assert.match(body, /`CLAUDE.md` 和 `.claude\/CLAUDE.md`：開始前先讀這兩個檔/);
+  assert.match(body, /要改某個資料夾的檔時也讀那個資料夾裡的 `CLAUDE.md`/);
+  assert.doesNotMatch(body, /專案規則在專案的 CLAUDE.md，照它做。/);
 });

@@ -17,10 +17,13 @@ import { parseArgs } from "node:util";
 import { parseEvents, type CheckResult, type StreamEvent } from "./judge.ts";
 import { spawnClaude } from "./spawn-claude.ts";
 
-const USAGE = `Usage: build-team-check [--model sonnet] [--keep] [--claude PATH]
+const USAGE = `Usage: build-team-check [--model sonnet] [--keep] [--reuse-skill-check] [--claude PATH]
 
   --model  main session model for the build-team runs (default sonnet)
   --keep   keep the throwaway project and print its path
+  --reuse-skill-check  step 2b reads the team check the skill itself ran after apply
+           (the tool's own output in the stream) instead of running it again;
+           runs it again when the skill did not, or when that run did not pass
 
 Exit code: 0 every step passed, 1 some step failed, 2 usage or setup error.`;
 
@@ -144,6 +147,7 @@ async function main(argv: string[]): Promise<number> {
     options: {
       model: { type: "string", default: "sonnet" },
       keep: { type: "boolean", default: false },
+      "reuse-skill-check": { type: "boolean", default: false },
       claude: { type: "string", default: "claude" },
       help: { type: "boolean", short: "h", default: false },
     },
@@ -208,12 +212,20 @@ async function main(argv: string[]): Promise<number> {
     );
     if (!ranApply) return 1;
 
-    // The skill may run check itself; judge the team independently anyway.
-    const checker = spawnSync(process.execPath, [TEAM_CLI, "check", project], { encoding: "utf8" });
-    log(
-      "2b. the written team passes team-check",
-      checker.status === 0 ? pass(`team ${experts(project).join(", ")}`) : fail(`${checker.stdout}\n${checker.stderr}`),
-    );
+    // The skill runs check itself after apply. Its output is the tool's, not the model's
+    // account of it, so with --reuse-skill-check a passing run after apply is enough.
+    const calls = teamCalls(second);
+    const applied = calls.findLastIndex((r) => subcommand(r, "apply") && r.output.includes("已寫入"));
+    const skillCheck = calls.slice(applied + 1).findLast((r) => subcommand(r, "check"));
+    if (values["reuse-skill-check"] && skillCheck && /^all \d+ checks passed$/m.test(skillCheck.output)) {
+      log("2b. the written team passes team-check", pass(`team ${experts(project).join(", ")} (the skill's own check run after apply)`));
+    } else {
+      const checker = spawnSync(process.execPath, [TEAM_CLI, "check", project], { encoding: "utf8" });
+      log(
+        "2b. the written team passes team-check",
+        checker.status === 0 ? pass(`team ${experts(project).join(", ")}`) : fail(`${checker.stdout}\n${checker.stderr}`),
+      );
+    }
 
     // 3. The main agent sees the shared files (from .claude/CLAUDE.md).
     const ask = await spawnClaude(values.claude, project, ["-p", "--model", "haiku", "--agent", "main", "--max-turns", "1", "這個專案哪些檔案是共用檔案？只回答路徑，不要用任何工具。"], env);

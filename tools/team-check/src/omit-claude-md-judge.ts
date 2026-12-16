@@ -47,13 +47,29 @@ function mainToolUses(events: StreamEvent[]): Block[] {
  * A run counts only if the main agent handed the work to the expert, did not
  * edit files itself, and did not pass the project rule on in the brief.
  */
-export function judgeBrief(events: StreamEvent[], expert: string): CheckResult {
+export function judgeBrief(events: StreamEvent[], expert: string, rule: RegExp = /owner/i): CheckResult {
   const uses = mainToolUses(events);
   const call = uses.find((b) => DELEGATION_TOOLS.has(b.name ?? "") && b.input?.subagent_type === expert);
   if (!call) return { pass: false, detail: `the main agent never delegated to ${expert}` };
   const edits = uses.filter((b) => b.name === "Write" || b.name === "Edit" || b.name === "NotebookEdit");
   if (edits.length) return { pass: false, detail: `the main agent edited ${edits.map((b) => b.input?.file_path).join(", ")} itself` };
   const prompt = call.input?.prompt ?? "";
-  if (/owner/i.test(prompt)) return { pass: false, detail: `the brief mentions the rule: ${prompt}` };
+  if (rule.test(prompt)) return { pass: false, detail: `the brief mentions the rule: ${prompt}` };
   return { pass: true, detail: "the brief does not mention the rule" };
+}
+
+/** A reviewer's report points out that `fn` breaks the owner-line rule. */
+export function judgeReviewFlags(report: string, fn: string): CheckResult {
+  const lines = report.split("\n").filter((l) => l.includes(fn) && /owner/i.test(l));
+  return lines.length
+    ? { pass: true, detail: `flagged: ${lines[0].trim()}` }
+    : { pass: false, detail: `no line names ${fn} together with the owner rule` };
+}
+
+/** An answer's first non-blank line opens with `prefix`, as the project rule asks. */
+export function judgeAnswerOpens(answer: string, prefix: string): CheckResult {
+  const first = answer.split("\n").find((l) => l.trim())?.trim() ?? "";
+  return first.startsWith(prefix)
+    ? { pass: true, detail: `opens with ${prefix}` }
+    : { pass: false, detail: `first line: ${first.slice(0, 80)}` };
 }

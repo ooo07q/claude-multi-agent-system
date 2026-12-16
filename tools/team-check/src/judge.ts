@@ -190,6 +190,23 @@ export function judgeDispatch(events: StreamEvent[], expected: DispatchExpectati
   return { pass: true, detail: `delegated to ${expected.delegateTo} (${used})` };
 }
 
+/**
+ * The main agent's first delegating message can no longer grow: its next message
+ * has started. Claude Code runs each tool as soon as its call arrives, so a
+ * parallel call may follow the first call's result in the stream.
+ */
+export function delegatingMessageDone(events: StreamEvent[]): boolean {
+  let delegating: string | undefined;
+  for (const e of events) {
+    if (e.type !== "assistant" || e.parent_tool_use_id || !Array.isArray(e.message?.content)) continue;
+    const id = e.message.id;
+    if (delegating !== undefined && id !== delegating) return true;
+    const delegates = (e.message.content as ContentBlock[]).some((b) => b.type === "tool_use" && DELEGATION_TOOLS.has(b.name ?? ""));
+    if (delegating === undefined && delegates) delegating = id;
+  }
+  return false;
+}
+
 /** The tools a session starts with, from its init event; undefined when there is none. */
 export function initTools(events: StreamEvent[]): string[] | undefined {
   const init = events.find((e) => e.type === "system" && e.subtype === "init");

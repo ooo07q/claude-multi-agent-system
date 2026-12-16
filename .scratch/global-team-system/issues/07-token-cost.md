@@ -73,3 +73,11 @@
 - `cli.ts` 的探測改成 `--max-turns 1`（已改）：build-team 5 步、`cli.ts --tools --skill` 5 項全過；`build-team-check.ts` 一次 1.69M → 1.12M input。
 - `dispatch.ts` 加 `--omit-claude-md`（預設關）：9/10，失敗的第 10 題再各跑 3 次，原樣和開啟都 3/3；專家合計 input 少 37%，全部少 18%。
 
+2026-12-17（第三輪，`docs/research/token-cost.md` 第 8 節）：
+
+- 重構：B 組那一行移進 `team.ts`（`READ_PROJECT_RULES`、`renderExpertFile` 的 `omitClaudeMd` 選項，預設關，建隊產生的檔不變）；實驗結果拆成任務、探針兩種型別。
+- `dispatch.ts --stop-early`、`build-team-check.ts --reuse-skill-check`（都預設關）：dispatch 那 5 題少 60%，build-team-check 從最初 1.69M 降到 0.72M。
+- 建議 2 實測：reviewer、researcher 都 3/3 對 3/3，整件任務少 48%、60%。
+- 建議 3 實測：要用時才載入 humanizer-tw 反而多 71%；完全拿掉少 36%，品質要使用者盲評。
+- 建議 4 實測：skill 只列名字只省約 0.4k，pptx skill 不再被用到。不建議。
+

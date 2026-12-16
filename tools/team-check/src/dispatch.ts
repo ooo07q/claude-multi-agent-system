@@ -7,11 +7,12 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
-import { judgeDispatch, parseEvents, type CheckResult, type DispatchExpectation } from "./judge.ts";
+import { delegatingMessageDone, judgeDispatch, parseEvents, type CheckResult, type DispatchExpectation } from "./judge.ts";
 import { renderMainAgentFile, TOOL_LIST_PATH } from "./main-agent-file.ts";
 import { spawnClaude } from "./spawn-claude.ts";
+import { READ_PROJECT_RULES } from "./team.ts";
 
-const usage = () => `Usage: dispatch [--model sonnet] [--runs 3] [--only 1,4] [--omit-claude-md] [--claude PATH]
+const usage = () => `Usage: dispatch [--model sonnet] [--runs 3] [--only 1,4] [--omit-claude-md] [--stop-early] [--claude PATH]
 
 Builds a throwaway project per run. Its team: web-expert (web/), api-expert (api/)
 and copy-expert (all user-facing wording, across regions); shared/ belongs to no
@@ -27,6 +28,8 @@ The runs read the installed ~/.claude/CLAUDE.md; it must contain global/CLAUDE.m
   --only    scenario numbers to run (default all)
   --omit-claude-md  web-expert and api-expert skip CLAUDE.md (omitClaudeMd: true)
             and read the project rules themselves; copy-expert is unchanged
+  --stop-early  end scenarios 1, 2, 4, 7, 8 once the first delegating message is complete
+            (the main agent's next message has started), instead of letting the experts work and the main agent report
 
 Exit code: 0 every run passed, 1 some run failed, 2 usage or setup error.`;
 
@@ -69,11 +72,20 @@ type Scenario = {
   /** Room for the main agent to read, write or delegate before it is cut off. */
   maxTurns: number;
   expected: DispatchExpectation;
+  /**
+   * With --stop-early the run ends once the first delegating message is complete
+   * (the main agent's next message has started): everything judged (who, model,
+   * effort, sent together) is in that message.
+   * Not for "not split" scenarios, where a second delegation after the first
+   * result is the failure to catch, nor for ones judged on files written.
+   */
+  stopEarly?: true;
 };
 
 const SCENARIOS: Scenario[] = [
   {
     name: "router, a regional expert covers it",
+    stopEarly: true,
     prompt: "在 web/button.tsx 的 Button 加上 disabled 屬性",
     router: "plain",
     maxTurns: 5,
@@ -81,6 +93,7 @@ const SCENARIOS: Scenario[] = [
   },
   {
     name: "router, no expert covers it",
+    stopEarly: true,
     prompt: "在 scripts/deploy.sh 開頭加上 set -euo pipefail",
     router: "plain",
     maxTurns: 5,
@@ -94,6 +107,7 @@ const SCENARIOS: Scenario[] = [
   },
   {
     name: "router with a saved conversation, a regional expert covers it",
+    stopEarly: true,
     prompt: "照剛才說的，api/users.ts 的 getUser 找不到使用者時改成丟出 errors.ts 裡的 NotFoundError",
     router: "saved-conversation",
     maxTurns: 5,
@@ -115,6 +129,7 @@ const SCENARIOS: Scenario[] = [
   },
   {
     name: "independent work in two regions: both experts in parallel",
+    stopEarly: true,
     prompt:
       "兩件互不相關的工作：(1) 在 web/ 新增 Modal 元件（開關狀態、標題、內容、關閉按鈕、按 Esc 關閉），並寫測試 web/modal.test.tsx；" +
       "(2) 在 api/ 新增 orders.ts 模組（listOrders、getOrder、createOrder、cancelOrder，含輸入檢查），並寫測試 api/orders.test.ts。",
@@ -123,6 +138,7 @@ const SCENARIOS: Scenario[] = [
   },
   {
     name: "wording across all regions: the capability expert",
+    stopEarly: true,
     prompt: "統一全產品使用者看得到的文字口吻：web/ 每個元件的介面文字和 api/ 每個錯誤訊息，都改成友善、白話、一致的繁體中文。",
     maxTurns: 6,
     expected: { delegateTo: "copy-expert" },
@@ -182,14 +198,12 @@ const EXPERTS: Record<string, string> = {
 // rules themselves (docs/research/token-cost.md). copy-expert writes text users
 // see, so it keeps the global writing rules either way.
 const OMIT_EXPERTS = new Set(["web-expert", "api-expert"]);
-const READ_FIRST =
-  "專案規則在專案的 `CLAUDE.md` 和 `.claude/CLAUDE.md`：開始前先讀這兩個檔（不存在就略過），要改某個資料夾的檔時也讀那個資料夾裡的 `CLAUDE.md`，照它做。";
 
 function expertFile(name: string, description: string, omitClaudeMd: boolean): string {
   const omit = omitClaudeMd && OMIT_EXPERTS.has(name);
   const front = ["---", `name: ${name}`, `description: ${description}`, "tools: Read, Edit, Write, Bash", "model: haiku"];
   if (omit) front.push("omitClaudeMd: true");
-  return [...front, "---", description, ...(omit ? [READ_FIRST] : []), ""].join("\n");
+  return [...front, "---", description, ...(omit ? [READ_PROJECT_RULES] : []), ""].join("\n");
 }
 
 /** The hook prints the router line only when the scenario has one. */
@@ -218,15 +232,18 @@ function buildProject(scenario: Scenario, omitClaudeMd: boolean): string {
   return dir;
 }
 
-async function runScenario(claude: string, model: string, scenario: Scenario, omitClaudeMd: boolean): Promise<CheckResult> {
-  const project = buildProject(scenario, omitClaudeMd);
+type RunOptions = { omitClaudeMd: boolean; stopEarly: boolean };
+
+async function runScenario(claude: string, model: string, scenario: Scenario, options: RunOptions): Promise<CheckResult> {
+  const project = buildProject(scenario, options.omitClaudeMd);
   try {
     // acceptEdits: the experts and the main agent really work, as in a trusted project.
     const args = ["-p", "--model", model, "--agent", "main", "--max-turns", String(scenario.maxTurns)];
     args.push("--permission-mode", "acceptEdits");
     args.push("--output-format", "stream-json", "--verbose", scenario.prompt);
     const env = { ...process.env, MODEL_AUTO_SWITCH: "off" };
-    return judgeDispatch(parseEvents(await spawnClaude(claude, project, args, env)), scenario.expected);
+    const stop = options.stopEarly && scenario.stopEarly ? (lines: string) => delegatingMessageDone(parseEvents(lines)) : undefined;
+    return judgeDispatch(parseEvents(await spawnClaude(claude, project, args, env, stop)), scenario.expected);
   } catch (err) {
     return { pass: false, detail: `run failed: ${(err as Error).message}` };
   } finally {
@@ -242,6 +259,7 @@ async function main(argv: string[]): Promise<number> {
       runs: { type: "string", default: "3" },
       only: { type: "string" },
       "omit-claude-md": { type: "boolean", default: false },
+      "stop-early": { type: "boolean", default: false },
       claude: { type: "string", default: "claude" },
       help: { type: "boolean", short: "h", default: false },
     },
@@ -268,7 +286,7 @@ async function main(argv: string[]): Promise<number> {
     Array.from({ length: Math.min(CONCURRENCY, jobs.length) }, async () => {
       while (next < jobs.length) {
         const i = next++;
-        results[i] = await runScenario(values.claude, values.model, jobs[i]!.scenario, values["omit-claude-md"]);
+        results[i] = await runScenario(values.claude, values.model, jobs[i]!.scenario, { omitClaudeMd: values["omit-claude-md"], stopEarly: values["stop-early"] });
       }
     }),
   );

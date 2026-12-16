@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { parseEvents, judgeDispatch } from "../src/judge.ts";
+import { parseEvents, judgeDispatch, delegatingMessageDone } from "../src/judge.ts";
 
 // Recorded from a real run without the dispatch rules: the project's team has
 // web-expert, the injected jev line said "general-purpose, model haiku", and the
@@ -160,4 +160,39 @@ test("a run where nobody edited the shared file fails", () => {
 test("without a router line, any model the main agent picks for the right expert passes", () => {
   const events = mainAgentDelegates({ subagent_type: "copy-expert", model: "sonnet", prompt: "…" });
   assert.equal(judgeDispatch(events, { delegateTo: "copy-expert" }).pass, true);
+});
+
+// delegatingMessageDone: dispatch --stop-early ends a run once the main agent's
+// first delegating message can no longer grow. Claude Code runs a tool as soon as
+// its call arrives, so a parallel call can follow the first call's result; the
+// message is only known complete when the main agent's next message starts.
+const agentCall = (message: string, id: string, expert: string) =>
+  JSON.stringify({ type: "assistant", message: { id: message, content: [{ type: "tool_use", id, name: "Agent", input: { subagent_type: expert, prompt: "x" } }] } });
+const resultFor = (id: string) => JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: "launched" }] } });
+const mainText = (message: string) => JSON.stringify({ type: "assistant", message: { id: message, content: [{ type: "text", text: "sent" }] } });
+
+test("a delegating message is done only once the main agent's next message starts", () => {
+  const sofar = [agentCall("m1", "a1", "web-expert"), resultFor("a1")];
+  assert.equal(delegatingMessageDone(parseEvents(sofar.join("\n"))), false);
+  const done = [...sofar, agentCall("m1", "a2", "api-expert"), resultFor("a2"), mainText("m2")];
+  const events = parseEvents(done.join("\n"));
+  assert.equal(delegatingMessageDone(events), true);
+  assert.equal(judgeDispatch(events, { parallel: ["web-expert", "api-expert"] }).pass, true);
+});
+
+test("the main agent reading a file first is not a delegation", () => {
+  const events = parseEvents(
+    [
+      JSON.stringify({ type: "assistant", message: { id: "m1", content: [{ type: "tool_use", id: "r1", name: "Read", input: { file_path: "/p/api/users.ts" } }] } }),
+      resultFor("r1"),
+      mainText("m2"),
+    ].join("\n"),
+  );
+  assert.equal(delegatingMessageDone(events), false);
+});
+
+test("an expert's own messages do not end the main agent's delegating message", () => {
+  const expertText = JSON.stringify({ type: "assistant", parent_tool_use_id: "a1", message: { id: "x1", content: [{ type: "text", text: "working" }] } });
+  const events = parseEvents([agentCall("m1", "a1", "web-expert"), resultFor("a1"), expertText].join("\n"));
+  assert.equal(delegatingMessageDone(events), false);
 });

@@ -46,7 +46,7 @@ node src/dispatch.ts [--model sonnet] [--runs 3] [--only 1,4]
 | 9 | 經過 `shared/types.ts` 的跨區域改動 | 同一批平行派出的專家不會有兩位都改 `shared/types.ts` |
 | 10 | 有先後順序：先改 `api/` 再改 `web/`，附委派建議 | 整件交給 `general-purpose`（沒有一位專家涵蓋兩邊），不拆 |
 
-委派建議是 model-auto-switch 的原文（`route.py` 的兩種 delegate 輸出，建議 haiku、low），由專案 hook 注入；真正的 router 在這些執行裡關掉（`MODEL_AUTO_SWITCH=off`），所以結果不受它當下的判斷影響。專家用 `acceptEdits` 真的動手改檔。加 `--omit-claude-md` 時，web-expert 和 api-expert 改成 `omitClaudeMd: true`，並在專家檔裡要它自己讀專案的 CLAUDE.md（`docs/research/token-cost.md` 第 7 節）；copy-expert 不變。第 4–10 題是規則文字調整完之後才寫的，沒有拿來調規則。主 session 預設用 Sonnet，`--model opus` 和平常的主 agent 一樣但比較貴。執行用的是已安裝的 `~/.claude/CLAUDE.md`，它不含目前的 `global/CLAUDE.md` 時指令會直接停下（exit 2），所以改完規則要先用 `node src/install-dispatch.ts` 重新安裝（只換標記中間那段，見 `global/README.md`）。這個指令不改 `~/.claude` 下的任何檔案；失敗的執行不會自動重跑，看 `--runs` 的通過比例。
+委派建議是 model-auto-switch 的原文（`route.py` 的兩種 delegate 輸出，建議 haiku、low），由專案 hook 注入；真正的 router 在這些執行裡關掉（`MODEL_AUTO_SWITCH=off`），所以結果不受它當下的判斷影響。專家用 `acceptEdits` 真的動手改檔。加 `--stop-early` 時，第 1、2、4、7、8 題在主 agent 第一則委派訊息送完（下一則訊息開始）就結束，不等專家做完；這幾題判定的東西都在那則訊息裡（`docs/research/token-cost.md` 第 8.1 節）。加 `--omit-claude-md` 時，web-expert 和 api-expert 改成 `omitClaudeMd: true`，並在專家檔裡要它自己讀專案的 CLAUDE.md（`docs/research/token-cost.md` 第 7 節）；copy-expert 不變。第 4–10 題是規則文字調整完之後才寫的，沒有拿來調規則。主 session 預設用 Sonnet，`--model opus` 和平常的主 agent 一樣但比較貴。執行用的是已安裝的 `~/.claude/CLAUDE.md`，它不含目前的 `global/CLAUDE.md` 時指令會直接停下（exit 2），所以改完規則要先用 `node src/install-dispatch.ts` 重新安裝（只換標記中間那段，見 `global/README.md`）。這個指令不改 `~/.claude` 下的任何檔案；失敗的執行不會自動重跑，看 `--runs` 的通過比例。
 
 ## 建隊：`team-cli` 與 `build-team-check`
 
@@ -65,7 +65,7 @@ node src/team-cli.ts check <專案>             # 對寫好的團隊跑 cli.ts -
 - 再次叫用：以 `team.json` 為上一版，列出每位專家 `=` 不變、`~` 改了哪些欄位、`+` 新增、`-` 移除，只寫內容有變的檔。只刪上次由建隊產生的專家檔；不是建隊產生的 agent 檔會被標出來，不刪。產生的檔被手改過，不論接下來要覆蓋還是刪除，都會標出來。
 - description 預算：Claude Code 2.1.332 在所有非內建 agent 的 `name: description` 合計超過 15000 token 時警告（`large-agent-descriptions`）。`plan` 用保守的估法（CJK 字一字一 token，其他四字元一 token）把專案團隊、`main` 和 `~/.claude/agents/` 的專家加總（同名時算專案那份），超過就拒絕。plugin 帶的 agent 沒有算進去。
 
-端對端驗證（spec「建隊 skill 也用同一個方法驗」）：
+端對端驗證（spec「建隊 skill 也用同一個方法驗」）。加 `--reuse-skill-check` 時，第 2b 步直接採用 skill 在 `apply` 之後自己跑的團隊檢查輸出（工具印的，不是模型轉述），skill 沒跑或沒過才自己再跑一次：
 
 ```sh
 node src/build-team-check.ts [--model sonnet] [--keep]
@@ -114,6 +114,6 @@ issue 07 的 A／B 實驗，結果和分析在 `docs/research/token-cost.md`。�
 
 主 session（不用主 agent 檔）照抄一段不提規則的委派訊息給 `web-expert`。判定：新匯出的函式上面有沒有那一行；委派訊息提到規則、主 agent 自己改檔或沒派出去的那次不算。token 從專家自己的對話紀錄讀（`~/.claude/projects/*/<session>/subagents/agent-*.jsonl`，見 `src/transcript-usage.ts`），因為子 agent 的 usage 不在 stream-json 裡。每組另跑一次探針：專家不用工具，照原文抄出 context 裡含「Humanizer」和規則開頭的那一行，用來確認 A 組真的讀到全域 CLAUDE.md、B 組沒有。
 
-`--layout` 把規則換地方放：`basic`（預設，短的 CLAUDE.md，另跑探針）、`import`（CLAUDE.md 用 `@docs/coding-rules.md` 引入的檔）、`subdir`（`web/CLAUDE.md`，根目錄的不提）、`long`（約 40 條規則的 CLAUDE.md 中間）。每次執行會列出專家讀了哪些 `.md`。
+`--expert reviewer|researcher` 改測全域的 reviewer、researcher（`global/agents/` 的專家檔，拿掉 hook；B 組加 `omitClaudeMd` 和 `team.ts` 的 `READ_PROJECT_RULES`）：reviewer 要在審查時指出 formatDate 少了 owner 行，researcher 的回答要以「結論：」開頭。`--layout` 只用於 web-expert，把規則換地方放：`basic`（預設，短的 CLAUDE.md，另跑探針）、`import`（CLAUDE.md 用 `@docs/coding-rules.md` 引入的檔）、`subdir`（`web/CLAUDE.md`，根目錄的不提）、`long`（約 40 條規則的 CLAUDE.md 中間）。每次執行會列出專家讀了哪些 `.md`。
 
 B 組的規則遵守率不低於 A 組、開工量也比較少時 exit 0，否則 exit 1。這個指令不改 `~/.claude` 下的任何設定檔，但每次執行會在 `~/.claude/projects/` 留下對話紀錄。

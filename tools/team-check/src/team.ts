@@ -349,7 +349,17 @@ const code = (items: string[]) => items.map((s) => `\`${s}\``).join("、");
  * The body is built only from the spec's scope fields, so project rules cannot
  * end up in an expert file: they stay in the project CLAUDE.md (ADR 0003).
  */
-export function renderExpertFile(expert: ExpertSpec, shared: string[]): string {
+/**
+ * The line an expert that skips CLAUDE.md (omitClaudeMd) gets instead, so it still
+ * follows the project rules. Tested in docs/research/token-cost.md sections 4 and 7;
+ * build-team does not use it yet.
+ */
+export const READ_PROJECT_RULES =
+  "- 專案規則在專案的 `CLAUDE.md` 和 `.claude/CLAUDE.md`：開始前先讀這兩個檔（不存在就略過），要改某個資料夾的檔時也讀那個資料夾裡的 `CLAUDE.md`，照它做。";
+
+export type ExpertFileOptions = { omitClaudeMd?: boolean };
+
+export function renderExpertFile(expert: ExpertSpec, shared: string[], options: ExpertFileOptions = {}): string {
   const skills = expert.skills ?? [];
   const tools = [...(expert.tools ?? DEFAULT_TOOLS)];
   if (skills.length && !tools.includes("Skill")) tools.push("Skill");
@@ -359,6 +369,7 @@ export function renderExpertFile(expert: ExpertSpec, shared: string[]): string {
     `description: ${expert.description}`,
     `tools: ${tools.join(", ")}`,
     `model: ${expert.model ?? "sonnet"}`,
+    ...(options.omitClaudeMd ? ["omitClaudeMd: true"] : []),
     "---",
     "",
     `你是 ${expert.name}，這個專案的${KIND_LABEL[expert.kind]}。`,
@@ -369,6 +380,6 @@ export function renderExpertFile(expert: ExpertSpec, shared: string[]): string {
   ];
   if (shared.length) lines.push(`- 共用檔案：${code(shared)} 不歸你。需要改時不要動手，在回報裡說明要改什麼，交給主 agent。`);
   if (skills.length) lines.push(`- 開始前先用 Skill 載入：${code(skills)}。`);
-  lines.push("- 專案規則在專案的 CLAUDE.md，照它做。", "- 不能往下委派。", "- 交回：改了哪些檔、測試結果、需要主 agent 決定或處理的事。", "");
+  lines.push(options.omitClaudeMd ? READ_PROJECT_RULES : "- 專案規則在專案的 CLAUDE.md，照它做。", "- 不能往下委派。", "- 交回：改了哪些檔、測試結果、需要主 agent 決定或處理的事。", "");
   return lines.join("\n");
 }
