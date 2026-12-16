@@ -114,4 +114,6 @@ issue 07 的 A／B 實驗，結果和分析在 `docs/research/token-cost.md`。�
 
 主 session（不用主 agent 檔）照抄一段不提規則的委派訊息給 `web-expert`。判定：新匯出的函式上面有沒有那一行；委派訊息提到規則、主 agent 自己改檔或沒派出去的那次不算。token 從專家自己的對話紀錄讀（`~/.claude/projects/*/<session>/subagents/agent-*.jsonl`，見 `src/transcript-usage.ts`），因為子 agent 的 usage 不在 stream-json 裡。每組另跑一次探針：專家不用工具，照原文抄出 context 裡含「Humanizer」和規則開頭的那一行，用來確認 A 組真的讀到全域 CLAUDE.md、B 組沒有。
 
+`--layout` 把規則換地方放：`basic`（預設，短的 CLAUDE.md，另跑探針）、`import`（CLAUDE.md 用 `@docs/coding-rules.md` 引入的檔）、`subdir`（`web/CLAUDE.md`，根目錄的不提）、`long`（約 40 條規則的 CLAUDE.md 中間）。每次執行會列出專家讀了哪些 `.md`。
+
 B 組的規則遵守率不低於 A 組、開工量也比較少時 exit 0，否則 exit 1。這個指令不改 `~/.claude` 下的任何設定檔，但每次執行會在 `~/.claude/projects/` 留下對話紀錄。

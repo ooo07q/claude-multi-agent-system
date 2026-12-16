@@ -61,3 +61,9 @@
 - 建議都還沒動，交給使用者決定：建隊為寫程式的專家自動加這兩樣；全域 reviewer、researcher 也加；主 agent 的 humanizer-tw 先不動；停用用不到的 skill；`dispatch.ts` 平常用 `--only`。
 - 沒驗：專案 CLAUDE.md 有 `@` 引入或子資料夾 CLAUDE.md 時，B 組專家自己讀會不會漏；規則多、檔案長時的遵守率。
 
+
+2026-12-16：補驗上次「沒驗」的項目（`omit-claude-md.ts --layout`，詳見 `docs/research/token-cost.md` 4.1、5 節）。
+
+- 規則放在 `@` 引入的檔、`web/CLAUDE.md`、約 40 條規則的長 CLAUDE.md 中間：A、B 組都是 3/3。B 組開工量都約 4.5k。
+- 設了 `omitClaudeMd` 的專家用 Read 打開子資料夾的檔時，Claude Code 仍會附上那個資料夾的 CLAUDE.md；用 Bash `cat` 打開就不會。子資料夾那組有 2 次是這樣才補上規則。建議 1 的那一行要加「也讀要改的資料夾裡的 CLAUDE.md」。
+- 檢查器現況：`dispatch.ts --runs 1` 10 個 session 合計 1.84M input，照預設 30 個 session 約 5.5M（之前估的 2.5M 偏低）；`build-team-check.ts` 一次 1.69M。

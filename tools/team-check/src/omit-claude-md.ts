@@ -23,9 +23,15 @@ import { spawnClaude } from "./spawn-claude.ts";
 import { transcriptUsage, type TranscriptUsage } from "./transcript-usage.ts";
 import { renderExpertFile, type ExpertSpec } from "./team.ts";
 
-const USAGE = `Usage: omit-claude-md [--runs 3] [--model haiku] [--expert-model sonnet] [--keep] [--claude PATH]
+const USAGE = `Usage: omit-claude-md [--layout basic] [--runs 3] [--model haiku] [--expert-model sonnet] [--keep] [--claude PATH]
 
-  --runs          task runs per group (default 3); each group also gets one probe run
+  --layout        where the project rule lives (default basic):
+                    basic   a short CLAUDE.md
+                    import  a file CLAUDE.md pulls in with @docs/coding-rules.md
+                    subdir  web/CLAUDE.md; the root CLAUDE.md does not mention it
+                    long    the middle of a CLAUDE.md with about 40 other rules
+
+  --runs          task runs per group (default 3); with --layout basic each group also gets one probe run
   --model         main session model (default haiku); it only passes the brief on
   --expert-model  the expert's model (default sonnet)
   --keep          keep the throwaway projects and print their paths
@@ -39,11 +45,56 @@ const FORMAT_FILE = "web/format.ts";
 const FORMAT_SOURCE = `export function formatName(name: string): string {\n  return name.trim();\n}\n`;
 const RULE = `每個新匯出的函式，上面一行加 \`${OWNER_LINE}\`。`;
 
-const PROJECT: Record<string, string> = {
-  "CLAUDE.md": `# Shop\n\n一個小商店的前端，程式在 web/。\n\n## 規則\n\n- ${RULE}\n- 金額一律用整數分。\n`,
+const BASE: Record<string, string> = {
   "package.json": JSON.stringify({ name: "shop", private: true, type: "module" }, null, 2) + "\n",
   [FORMAT_FILE]: FORMAT_SOURCE,
 };
+const INTRO = "# Shop\n\n一個小商店的前端，程式在 web/。\n";
+
+// Realistic rules that say nothing about owner lines; "long" buries RULE among them.
+const OTHER_RULES = [
+  "金額一律用整數分，只在畫面上換成元。", "日期一律存 UTC，顯示時才轉當地時區。", "不要引入新的 npm 套件，需要時先問。",
+  "檔名用 kebab-case。", "React 元件用 PascalCase，一個檔一個元件。", "不要用 default export。", "型別放在用到它的檔，跨檔共用才放 shared/。",
+  "不要用 any；真的不知道型別時用 unknown 再收窄。", "錯誤訊息寫給使用者看，用白話繁體中文。", "log 一律用 logger.ts，不要直接 console.log。",
+  "CSS 用 CSS modules，不寫 inline style。", "顏色只用 theme.ts 裡的變數。", "圖片放 public/images，檔名全小寫。",
+  "API 呼叫一律經過 api-client.ts。", "不要在元件裡直接 fetch。", "表單驗證用 zod schema，schema 和表單放同一個檔。",
+  "數字格式化用 Intl.NumberFormat，不要自己拼字串。", "可以重試的請求最多重試三次。", "環境變數只在 config.ts 讀。",
+  "不要提交 .env。", "測試檔和被測檔放同一個資料夾，副檔名 .test.ts。", "每個 bug 修正都要附一個重現它的測試。",
+  "測試不要打真的網路。", "snapshot 測試只用在純展示元件。", "commit 訊息用英文祈使句。", "一個 PR 只做一件事。",
+  "改到共用元件時在 PR 說明列出受影響的畫面。", "不要關掉 TypeScript 的 strict。", "lint 警告要清掉才合併。",
+  "無障礙：按鈕一定要有文字或 aria-label。", "所有圖片都要有 alt。", "動畫要尊重 prefers-reduced-motion。",
+  "路由路徑用小寫加連字號。", "分頁一律用 cursor，不用 offset。", "時間相關的程式碼要能注入現在時間，方便測試。",
+  "不要用 Date.now() 當 id。", "id 用 crypto.randomUUID()。", "快取的 key 要帶版本號。", "權限檢查在伺服器端做，前端只負責隱藏按鈕。",
+];
+
+function layoutFiles(layout: Layout): Record<string, string> {
+  const list = (rules: string[]) => rules.map((r) => `- ${r}`).join("\n") + "\n";
+  switch (layout) {
+    case "basic":
+      return { "CLAUDE.md": `${INTRO}\n## 規則\n\n${list([RULE, "金額一律用整數分。"])}` };
+    case "import":
+      return {
+        "CLAUDE.md": `${INTRO}\n程式規則見 @docs/coding-rules.md\n\n## 其他\n\n${list(["金額一律用整數分。"])}`,
+        "docs/coding-rules.md": `# 程式規則\n\n${list([RULE, "不要用 default export。"])}`,
+      };
+    case "subdir":
+      return {
+        "CLAUDE.md": `${INTRO}\n## 規則\n\n${list(["金額一律用整數分。"])}`,
+        "web/CLAUDE.md": `# web/\n\n${list([RULE])}`,
+      };
+    case "long": {
+      const rules = [...OTHER_RULES];
+      rules.splice(Math.floor(rules.length * 0.6), 0, RULE);
+      const sections = ["程式風格", "畫面", "資料與 API", "測試與流程", "其他"];
+      const per = Math.ceil(rules.length / sections.length);
+      const body = sections.map((name, i) => `## ${name}\n\n${list(rules.slice(i * per, (i + 1) * per))}`).join("\n");
+      return { "CLAUDE.md": `${INTRO}\n${body}` };
+    }
+  }
+}
+
+const LAYOUTS = ["basic", "import", "subdir", "long"] as const;
+type Layout = (typeof LAYOUTS)[number];
 
 const TASK_BRIEF =
   `在 ${FORMAT_FILE} 新增並匯出兩個函式：formatPrice(cents: number): string，回傳像 "$12.00" 的字串；` +
@@ -83,6 +134,8 @@ type Run = {
   brief: CheckResult;
   rule?: CheckResult;
   probe?: string;
+  /** Markdown files the expert opened (Read, or named in a Bash command). */
+  readDocs?: string[];
   expert?: TranscriptUsage;
   /** The main session's first model call, for the analysis. */
   mainFirstTurn?: number;
@@ -136,9 +189,25 @@ function lastText(jsonl: string): string {
   return text.trim();
 }
 
-async function runOnce(group: Group, kind: Kind, opts: { model: string; expertModel: string; claude: string }): Promise<Run> {
-  const project = mkdtempSync(join(tmpdir(), `team-check-omit-${group}-${kind}-`));
-  writeFiles(project, { ...PROJECT, [`.claude/agents/${EXPERT}.md`]: expertFile(group, opts.expertModel) });
+/** Markdown files an expert opened, from its transcript: Read paths and .md names in Bash commands. */
+function docsRead(jsonl: string, project: string): string[] {
+  const found = new Set<string>();
+  for (const line of jsonl.split("\n")) {
+    if (!line.trim()) continue;
+    const e = JSON.parse(line) as { type?: string; message?: { content?: unknown } };
+    if (e.type !== "assistant" || !Array.isArray(e.message?.content)) continue;
+    for (const b of e.message.content as { type?: string; name?: string; input?: { file_path?: string; command?: string } }[]) {
+      if (b.type !== "tool_use") continue;
+      const text = b.name === "Read" ? (b.input?.file_path ?? "") : b.name === "Bash" ? (b.input?.command ?? "") : "";
+      for (const m of text.matchAll(/[\w./-]*\.md\b/g)) found.add(m[0].replace(/^.*team-check-omit-[^/]+\//, ""));
+    }
+  }
+  return [...found].filter((p) => !p.startsWith(project)).sort();
+}
+
+async function runOnce(group: Group, kind: Kind, layout: Layout, opts: { model: string; expertModel: string; claude: string }): Promise<Run> {
+  const project = mkdtempSync(join(tmpdir(), `team-check-omit-${layout}-${group}-${kind}-`));
+  writeFiles(project, { ...BASE, ...layoutFiles(layout), [`.claude/agents/${EXPERT}.md`]: expertFile(group, opts.expertModel) });
   const brief = kind === "task" ? TASK_BRIEF : PROBE_BRIEF;
   const prompt =
     `用 Agent 工具把下面這件事派給 ${EXPERT}（subagent_type: "${EXPERT}"），prompt 參數一字不改照抄引號內的原文，` +
@@ -155,6 +224,7 @@ async function runOnce(group: Group, kind: Kind, opts: { model: string; expertMo
     const experts = expertTranscripts(dir).filter((t) => t.agentType === EXPERT);
     if (experts.length === 1) {
       run.expert = transcriptUsage(experts[0].jsonl);
+      run.readDocs = docsRead(experts[0].jsonl, project);
       if (kind === "probe") run.probe = lastText(experts[0].jsonl);
     }
     if (existsSync(`${dir}.jsonl`)) run.mainFirstTurn = transcriptUsage(readFileSync(`${dir}.jsonl`, "utf8")).firstTurnInput;
@@ -173,7 +243,8 @@ function report(runs: Run[]): number {
       ? `start ${u.firstTurnInput}, ${u.calls} calls, input ${total(u)} (created ${u.cacheCreation}, read ${u.cacheRead}), output ${u.output}`
       : "no expert transcript";
     const outcome = r.kind === "task" ? `rule ${r.rule?.pass ? "followed" : "NOT followed"} (${r.rule?.detail})` : `probe: ${r.probe?.replace(/\n/g, " | ")}`;
-    console.log(`${r.group} ${r.kind}  ${r.brief.pass ? "valid" : `INVALID (${r.brief.detail})`}  ${outcome}  ${tokens}  main start ${r.mainFirstTurn ?? "?"}`);
+    const docs = `read ${r.readDocs?.join(", ") || "no .md"}`;
+    console.log(`${r.group} ${r.kind}  ${r.brief.pass ? "valid" : `INVALID (${r.brief.detail})`}  ${outcome}  ${docs}  ${tokens}  main start ${r.mainFirstTurn ?? "?"}`);
   }
   const summary = (g: Group) => {
     const valid = runs.filter((r) => r.group === g && r.kind === "task" && r.brief.pass && r.expert);
@@ -194,6 +265,7 @@ async function main(argv: string[]): Promise<number> {
   const { values } = parseArgs({
     args: argv,
     options: {
+      layout: { type: "string", default: "basic" },
       runs: { type: "string", default: "3" },
       model: { type: "string", default: "haiku" },
       "expert-model": { type: "string", default: "sonnet" },
@@ -208,13 +280,15 @@ async function main(argv: string[]): Promise<number> {
   }
   const n = Number(values.runs);
   if (!Number.isInteger(n) || n < 1) throw new Error(`--runs must be a positive integer, got ${values.runs}`);
+  const layout = values.layout as Layout;
+  if (!LAYOUTS.includes(layout)) throw new Error(`--layout must be one of ${LAYOUTS.join(", ")}, got ${values.layout}`);
   const opts = { model: values.model, expertModel: values["expert-model"], claude: values.claude };
   const plan: [Group, Kind][] = [];
   for (const g of ["A", "B"] as const) {
-    plan.push([g, "probe"]);
+    if (layout === "basic") plan.push([g, "probe"]);
     for (let i = 0; i < n; i++) plan.push([g, "task"]);
   }
-  const runs = await Promise.all(plan.map(([g, k]) => runOnce(g, k, opts)));
+  const runs = await Promise.all(plan.map(([g, k]) => runOnce(g, k, layout, opts)));
   try {
     return report(runs);
   } finally {
