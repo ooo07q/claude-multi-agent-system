@@ -11,7 +11,7 @@ import { judgeDispatch, parseEvents, type CheckResult, type DispatchExpectation 
 import { renderMainAgentFile, TOOL_LIST_PATH } from "./main-agent-file.ts";
 import { spawnClaude } from "./spawn-claude.ts";
 
-const usage = () => `Usage: dispatch [--model sonnet] [--runs 3] [--only 1,4] [--claude PATH]
+const usage = () => `Usage: dispatch [--model sonnet] [--runs 3] [--only 1,4] [--omit-claude-md] [--claude PATH]
 
 Builds a throwaway project per run. Its team: web-expert (web/), api-expert (api/)
 and copy-expert (all user-facing wording, across regions); shared/ belongs to no
@@ -25,6 +25,8 @@ The runs read the installed ~/.claude/CLAUDE.md; it must contain global/CLAUDE.m
   --model   main session model (default sonnet)
   --runs    runs per scenario (default 3)
   --only    scenario numbers to run (default all)
+  --omit-claude-md  web-expert and api-expert skip CLAUDE.md (omitClaudeMd: true)
+            and read the project rules themselves; copy-expert is unchanged
 
 Exit code: 0 every run passed, 1 some run failed, 2 usage or setup error.`;
 
@@ -176,8 +178,18 @@ const EXPERTS: Record<string, string> = {
     "能力型專家，負責全產品使用者看得到的文字和口吻：web/ 的介面文字和 api/ 的錯誤訊息。只改文字，不改程式邏輯。",
 };
 
-function expertFile(name: string, description: string): string {
-  return ["---", `name: ${name}`, `description: ${description}`, "tools: Read, Edit, Write, Bash", "model: haiku", "---", description, ""].join("\n");
+// --omit-claude-md: the regional experts skip CLAUDE.md and read the project's
+// rules themselves (docs/research/token-cost.md). copy-expert writes text users
+// see, so it keeps the global writing rules either way.
+const OMIT_EXPERTS = new Set(["web-expert", "api-expert"]);
+const READ_FIRST =
+  "專案規則在專案的 `CLAUDE.md` 和 `.claude/CLAUDE.md`：開始前先讀這兩個檔（不存在就略過），要改某個資料夾的檔時也讀那個資料夾裡的 `CLAUDE.md`，照它做。";
+
+function expertFile(name: string, description: string, omitClaudeMd: boolean): string {
+  const omit = omitClaudeMd && OMIT_EXPERTS.has(name);
+  const front = ["---", `name: ${name}`, `description: ${description}`, "tools: Read, Edit, Write, Bash", "model: haiku"];
+  if (omit) front.push("omitClaudeMd: true");
+  return [...front, "---", description, ...(omit ? [READ_FIRST] : []), ""].join("\n");
 }
 
 /** The hook prints the router line only when the scenario has one. */
@@ -187,7 +199,7 @@ function routerHook(line: string | undefined): string {
   return `#!/bin/sh\ncat >/dev/null\ncat <<'EOF'\n${JSON.stringify(output)}\nEOF\n`;
 }
 
-function buildProject(scenario: Scenario): string {
+function buildProject(scenario: Scenario, omitClaudeMd: boolean): string {
   const dir = mkdtempSync(join(tmpdir(), "team-check-dispatch-"));
   const files: Record<string, string> = {
     ...REGION_FILES,
@@ -197,7 +209,7 @@ function buildProject(scenario: Scenario): string {
     ".claude/agents/main.md": renderMainAgentFile(readFileSync(TOOL_LIST_PATH, "utf8"), Object.keys(EXPERTS)),
     ".claude/router-line.sh": routerHook(scenario.router && routerLine(scenario.router, dir)),
   };
-  for (const [name, description] of Object.entries(EXPERTS)) files[`.claude/agents/${name}.md`] = expertFile(name, description);
+  for (const [name, description] of Object.entries(EXPERTS)) files[`.claude/agents/${name}.md`] = expertFile(name, description, omitClaudeMd);
   for (const [path, content] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, path)), { recursive: true });
     writeFileSync(join(dir, path), content);
@@ -206,8 +218,8 @@ function buildProject(scenario: Scenario): string {
   return dir;
 }
 
-async function runScenario(claude: string, model: string, scenario: Scenario): Promise<CheckResult> {
-  const project = buildProject(scenario);
+async function runScenario(claude: string, model: string, scenario: Scenario, omitClaudeMd: boolean): Promise<CheckResult> {
+  const project = buildProject(scenario, omitClaudeMd);
   try {
     // acceptEdits: the experts and the main agent really work, as in a trusted project.
     const args = ["-p", "--model", model, "--agent", "main", "--max-turns", String(scenario.maxTurns)];
@@ -229,6 +241,7 @@ async function main(argv: string[]): Promise<number> {
       model: { type: "string", default: "sonnet" },
       runs: { type: "string", default: "3" },
       only: { type: "string" },
+      "omit-claude-md": { type: "boolean", default: false },
       claude: { type: "string", default: "claude" },
       help: { type: "boolean", short: "h", default: false },
     },
@@ -255,7 +268,7 @@ async function main(argv: string[]): Promise<number> {
     Array.from({ length: Math.min(CONCURRENCY, jobs.length) }, async () => {
       while (next < jobs.length) {
         const i = next++;
-        results[i] = await runScenario(values.claude, values.model, jobs[i]!.scenario);
+        results[i] = await runScenario(values.claude, values.model, jobs[i]!.scenario, values["omit-claude-md"]);
       }
     }),
   );

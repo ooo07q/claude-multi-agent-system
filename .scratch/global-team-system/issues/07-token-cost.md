@@ -67,3 +67,9 @@
 - 規則放在 `@` 引入的檔、`web/CLAUDE.md`、約 40 條規則的長 CLAUDE.md 中間：A、B 組都是 3/3。B 組開工量都約 4.5k。
 - 設了 `omitClaudeMd` 的專家用 Read 打開子資料夾的檔時，Claude Code 仍會附上那個資料夾的 CLAUDE.md；用 Bash `cat` 打開就不會。子資料夾那組有 2 次是這樣才補上規則。建議 1 的那一行要加「也讀要改的資料夾裡的 CLAUDE.md」。
 - 檢查器現況：`dispatch.ts --runs 1` 10 個 session 合計 1.84M input，照預設 30 個 session 約 5.5M（之前估的 2.5M 偏低）；`build-team-check.ts` 一次 1.69M。
+
+2026-12-17：第二輪實測（`docs/research/token-cost.md` 第 7 節）。
+
+- `cli.ts` 的探測改成 `--max-turns 1`（已改）：build-team 5 步、`cli.ts --tools --skill` 5 項全過；`build-team-check.ts` 一次 1.69M → 1.12M input。
+- `dispatch.ts` 加 `--omit-claude-md`（預設關）：9/10，失敗的第 10 題再各跑 3 次，原樣和開啟都 3/3；專家合計 input 少 37%，全部少 18%。
+

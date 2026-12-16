@@ -59,7 +59,9 @@ const SENTINEL = "team-check-global-sentinel";
 // blocked only when a main agent is really active. (Haiku will not even try to
 // call the built-in catch-all "claude" when it is off the list.)
 const UNLISTED_AGENT = "team-check-unlisted";
-const MAX_TURNS = "2";
+// Every check is judged on the first turn's tool call and its result, so the
+// session stops there instead of paying for the main agent's closing reply.
+const MAX_TURNS = "1";
 const CONCURRENCY = 4;
 
 type Launch = "flag" | "user-settings";

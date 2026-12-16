@@ -136,7 +136,7 @@ input 合計裡 73–78% 是讀 cache，其餘幾乎都是寫入 cache。依此�
 
 - `dispatch.ts` 用 `--only` 只跑改到的題目、降低 `--runs`。影響是統計比例變粗。
 - 團隊檢查（`cli.ts --allow/--deny`）只看委派成不成功，用不到全域 CLAUDE.md。如果有辦法讓這些 `-p` 不載入使用者 CLAUDE.md，每個 session 可少約 10k。`claude` 有沒有這種選項、會不會連帶改變判定，沒驗證。
-- 本身已經省的：團隊檢查用 Haiku、`--max-turns 2`。
+- 本身已經省的：團隊檢查用 Haiku、`--max-turns 1`（第 7 節）。
 
 ## 6. 建議（交給使用者決定）
 
@@ -145,3 +145,33 @@ input 合計裡 73–78% 是讀 cache，其餘幾乎都是寫入 cache。依此�
 3. **不建議現在動主 agent 的 humanizer-tw。** 它影響每一則回答的品質，要另外設計實驗。
 4. **skill 清單 10k**：停用確定用不到的 plugin 或 skill 可以直接省，影響只是那些 skill 不會自動觸發。要停哪些由使用者決定。
 5. **檢查器**：`dispatch.ts` 照預設跑一次約 5.5M input token（估算，依 `--runs 1` 實測推算），平常用 `--only` 跑改到的題目，規則大改時才跑全部。
+
+## 7. 第二輪：檢查器和真實分派的實測（2026-12-17）
+
+從第 5 節那批紀錄拆出 token 花在哪裡，挑兩項改動實測，用 dispatch 10 題、build-team 5 步和 `cli.ts` 的 skill／工具檢查當品質標準。
+
+### 7.1 團隊檢查的探測只呼叫一次 model
+
+`cli.ts` 的每項檢查（允許、阻擋、skill、ToolSearch、工具清單）只看主 session 第一輪的工具呼叫和它的結果。原本 `--max-turns 2`，主 session 拿到結果後還會再呼叫一次 model 回一句話，這次呼叫又讀一遍約 25k。改成 `--max-turns 1`：
+
+- 實測 `--max-turns 1` 時，Agent、Skill、ToolSearch 的結果都還在事件流裡，被擋的委派一樣回 `Agent type '…' not found`。
+- 委派探測本來就要求 `run_in_background false`，是同步執行。如果是背景執行，專家跑完會再叫醒主 session 一次；這種情況下另外實測過 `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` 加 `--max-turns 1` 可以只呼叫一次。現在用不到，沒有採用。
+- 品質：build-team 5 步全過（含團隊檢查的允許、阻擋、工具清單），`cli.ts <空資料夾> --tools --skill jev-effort-low,jev-effort-high` 5 項全過，103 個單元測試全過（判定程式沒改）。
+- token：`build-team-check.ts` 一次從 1,688,986 降到 1,121,811（−34%），主 session 呼叫次數 56 → 35。`cli.ts` 每個探測約 25k。
+
+### 7.2 dispatch 的區域專家不讀 CLAUDE.md
+
+`dispatch.ts --omit-claude-md`：暫時團隊的 web-expert、api-expert 加 `omitClaudeMd: true`，專家檔加一行「專案規則在專案的 `CLAUDE.md` 和 `.claude/CLAUDE.md`：開始前先讀這兩個檔（不存在就略過），要改某個資料夾的檔時也讀那個資料夾裡的 `CLAUDE.md`，照它做。」copy-expert 要寫使用者看得到的文字，不改。這也是建議 1 在真實分派情境（有主 agent 檔、有分派規則、專家真的改檔）的測試。
+
+| | 通過 | 專家合計 input | 全部合計 input | web／api-expert 開工量 |
+| --- | --- | --- | --- | --- |
+| 原樣（2026-12-16，`--runs 1`） | 10/10 | 986,260 | 1,843,232 | 15,099／15,286 |
+| `--omit-claude-md`（`--runs 1`） | 9/10 | 625,618 | 1,508,071 | 4,664／4,761 |
+
+- 失敗的是第 10 題（應整件交給 general-purpose，主 agent 拆給 api-expert 和 web-expert）。主 agent 決定派給誰時只看得到專家的名字和 description，這兩樣沒改。第 10 題再各跑 3 次：原樣 3/3、`--omit-claude-md` 3/3，所以判斷是主 agent 偶發失誤。不過樣本小，不能完全排除。
+- 專家合計少 37%，全部合計少 18%。主 session 的部分（約 0.86–0.88M）沒變，是剩下最大的一塊。
+
+### 7.3 還能省、但這次沒測的
+
+- **dispatch 的主 session**：每題呼叫 model 3–6 次，每次約 24k 起跳。專家在背景跑完會叫醒主 session 再回報一次。判定只看主 agent 第一則訊息派給誰，但第 9 題要看誰改了共用檔，需要專家真的做完，所以不能一律提早停。
+- **build-team-check 的團隊檢查跑了兩遍**：skill 自己跑一次，檢查器為了獨立判定再跑一次。省掉其中一遍會少約一半探測，但會失去獨立判定。

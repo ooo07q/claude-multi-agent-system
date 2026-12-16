@@ -1,6 +1,6 @@
 # team-check
 
-對指定專案以非互動模式啟動 Claude Code（`claude -p --model haiku --max-turns 2 --output-format stream-json`），讀 JSON 事件流，逐項判定通過或失敗。只看實際的外部行為：委派成功，或被 harness 擋下（`Agent type '…' not found`）。每項檢查各跑一次，最多兩輪；結果 inconclusive 時重跑一次。
+對指定專案以非互動模式啟動 Claude Code（`claude -p --model haiku --max-turns 1 --output-format stream-json`），讀 JSON 事件流，逐項判定通過或失敗。每項只看第一輪的工具呼叫和結果，所以主 session 呼叫一次 model 就停，不付它收尾回覆的那一次（每個探測省約 25k token）。只看實際的外部行為：委派成功，或被 harness 擋下（`Agent type '…' not found`）。每項檢查各跑一次，最多兩輪；結果 inconclusive 時重跑一次。
 
 ```sh
 cd tools/team-check && npm install
@@ -46,7 +46,7 @@ node src/dispatch.ts [--model sonnet] [--runs 3] [--only 1,4]
 | 9 | 經過 `shared/types.ts` 的跨區域改動 | 同一批平行派出的專家不會有兩位都改 `shared/types.ts` |
 | 10 | 有先後順序：先改 `api/` 再改 `web/`，附委派建議 | 整件交給 `general-purpose`（沒有一位專家涵蓋兩邊），不拆 |
 
-委派建議是 model-auto-switch 的原文（`route.py` 的兩種 delegate 輸出，建議 haiku、low），由專案 hook 注入；真正的 router 在這些執行裡關掉（`MODEL_AUTO_SWITCH=off`），所以結果不受它當下的判斷影響。專家用 `acceptEdits` 真的動手改檔。第 4–10 題是規則文字調整完之後才寫的，沒有拿來調規則。主 session 預設用 Sonnet，`--model opus` 和平常的主 agent 一樣但比較貴。執行用的是已安裝的 `~/.claude/CLAUDE.md`，它不含目前的 `global/CLAUDE.md` 時指令會直接停下（exit 2），所以改完規則要先用 `node src/install-dispatch.ts` 重新安裝（只換標記中間那段，見 `global/README.md`）。這個指令不改 `~/.claude` 下的任何檔案；失敗的執行不會自動重跑，看 `--runs` 的通過比例。
+委派建議是 model-auto-switch 的原文（`route.py` 的兩種 delegate 輸出，建議 haiku、low），由專案 hook 注入；真正的 router 在這些執行裡關掉（`MODEL_AUTO_SWITCH=off`），所以結果不受它當下的判斷影響。專家用 `acceptEdits` 真的動手改檔。加 `--omit-claude-md` 時，web-expert 和 api-expert 改成 `omitClaudeMd: true`，並在專家檔裡要它自己讀專案的 CLAUDE.md（`docs/research/token-cost.md` 第 7 節）；copy-expert 不變。第 4–10 題是規則文字調整完之後才寫的，沒有拿來調規則。主 session 預設用 Sonnet，`--model opus` 和平常的主 agent 一樣但比較貴。執行用的是已安裝的 `~/.claude/CLAUDE.md`，它不含目前的 `global/CLAUDE.md` 時指令會直接停下（exit 2），所以改完規則要先用 `node src/install-dispatch.ts` 重新安裝（只換標記中間那段，見 `global/README.md`）。這個指令不改 `~/.claude` 下的任何檔案；失敗的執行不會自動重跑，看 `--runs` 的通過比例。
 
 ## 建隊：`team-cli` 與 `build-team-check`
 
