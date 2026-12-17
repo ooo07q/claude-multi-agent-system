@@ -12,14 +12,6 @@
 - 派到背景的那幾次，主 agent 先回一句「researcher 還在跑，還沒有結果」，等專家交回後又自己用 grep 核對一次，research 情境因此多 2 次呼叫、約多 5 秒。
 - 可能的改法：在全域分派規則（`global/CLAUDE.md`）加一句「回答要用到專家的結果時，同步等它交回」。改了要用 `dispatch.ts` 和 e2e 量，確認呼叫數下降、其他檢查沒有變差，再安裝到 `~/.claude/CLAUDE.md`（改全域設定，需要使用者同意）。
 
-## 審查留下的項目（從 09 移過來，2026-12-18）
-
-09 做完後的兩軸審查（Standards、Spec）裡，當時沒有修的項目。每一項都附上當時不修的理由，做 10 時一併重看：
-
-- **CI 跑兩次**：`.github/workflows/verify.yml` 在 `push` 和 `pull_request` 都會觸發，開 PR 的分支會跑兩次；根目錄 `README.md` 寫的是「每次 push」。不修的理由：目前沒有 PR 流程，影響小。
-- **`MAIN_DELEGATES` 寫死**：`install-status.ts` 用 `global/README.md` 安裝指令裡的那份清單產生 `main.md` 來比對；使用者用別的 delegates 裝的 `main.md` 會被判成 stale。不修的理由：README 的安裝指令就是標準做法，`--help` 已說明。
-- **`Blocked by:` 格式**：09、10 寫的是 `**Blocked by:** 08（…）` 這種自由文字，不是 wayfinder 的 `Blocked by: NN, NN`。不修的理由：沿用 01–08 的寫法，wayfinder 格式只用在有 `map.md` 的工作。
-
 ## 待做（2026-12-18 加入）
 
 - **負面測試改用原始紀錄**：`test/omit-claude-md.test.ts` 重現 08 兩次誤判的測試用的是手寫字串。原始對話紀錄還在 `~/.claude/projects/`（omit-claude-md 實驗的紀錄約 350 份），從那兩次誤判的紀錄擷取片段放進 `test/fixtures/`，讓測試用真的失敗紀錄。

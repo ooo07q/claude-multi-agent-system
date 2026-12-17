@@ -25,7 +25,7 @@
   - r7（review、research、deep）：檢查 A、B 都是 9/9，計費 input 199,022 → 165,954（−17%）。
   - r8（再加 parallel）：A、B 都是 15/15，計費 input −30%，每次 50.5 → 47 秒，呼叫數都是 10.3，hook B 5/5、A 0/5。
   - research 兩輪都是 B 的呼叫數比較多，所以補跑 r9（research 各 4 次），合併 r5–r9 各 12 次：檢查都是 12/12，呼叫數 7.83 對 8.00、秒數 46.7 對 47.1，計費 input 59,942 → 41,952（−30%）。差距在雜訊內。多出的呼叫來自主 agent 把專家派到背景，再自己 grep 核對。主 agent 只看得到專家的 description，兩組的 description 一樣，所以這和本票的改動無關（另開 10）。
-- 審查（Standards、Spec 兩軸）採用：e2e 要確認 hook 有給到、壞掉的 `settings.json` 回報 stale 而不是當掉、測試和程式共用清單、測試結束一定清掉暫存資料夾、項目名稱打錯時測試直接失敗、issue 08 的回顧補上 commit。沒採用的幾項移到 10 的「審查留下的項目」。
+- 審查（Standards、Spec 兩軸）採用：e2e 要確認 hook 有給到、壞掉的 `settings.json` 回報 stale 而不是當掉、測試和程式共用清單、測試結束一定清掉暫存資料夾、項目名稱打錯時測試直接失敗、issue 08 的回顧補上 commit。沒採用：CI 在 push 和 PR 各跑一次（`.github/workflows/verify.yml` 兩個都觸發，開 PR 的分支會跑兩次；根目錄 `README.md` 寫的是「每次 push」），目前沒有 PR 流程，影響小；`MAIN_DELEGATES` 照 `global/README.md` 的安裝指令寫死（用別的 delegates 裝的 `main.md` 會判 stale，說明已寫進 `--help`）；`Blocked by:` 沿用 01–08 的自由文字寫法，wayfinder 的 `Blocked by: NN, NN` 格式只用在有 `map.md` 的工作。
 - 公開前清理：`06-lumen-pilot.md` 寫了 Claude Code 專案紀錄的資料夾名稱，裡面有使用者的 Mac 使用者名稱。之前的掃描只找 `/Users/…` 格式，所以漏掉。這次用 `git filter-repo --replace-text` 改寫整段歷史再 force push，所有 commit 的 SHA 都變了，issue 08 裡的 SHA 已經換成新的。改寫前的 repo 備份成 git bundle。
 
 2026-12-18（結案後的補充）：
