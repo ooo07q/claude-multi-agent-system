@@ -33,7 +33,6 @@ EnterWorktree, ExitWorktree, DesignSync
 # MCP servers: the server-level form allows every tool of the server, including
 # tools the server adds later (verified 2026-12-14, prototypes/agent-allowlist round 4).
 mcp__claude_ai_Claude_Docs
-mcp__rea
 
 # Chat-only: these never appear in `claude -p`, so team-check cannot verify them.
 # Check spelling by hand against an interactive session's tool list.
