@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { globalExpertDefinition, globalExpertFile, PROJECT_RULES_HOOK_MARK } from "../src/global-experts.ts";
+import { REPO } from "../src/install-status.ts";
 import { renderExpertFile, READ_PROJECT_RULES } from "../src/team.ts";
 
-const REPO = join(import.meta.dirname, "..", "..", "..");
 const GLOBAL_EXPERTS = ["reviewer", "researcher"];
 const agentFile = (name: string) => readFileSync(join(REPO, "global", "agents", `${name}.md`), "utf8");
 

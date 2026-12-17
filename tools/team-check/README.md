@@ -135,6 +135,6 @@ node src/e2e.ts --report /tmp/e2e.jsonl             # 從存下來的結果重�
 
 情境挑來弄壞「專家不讀 CLAUDE.md」：規則在 `CLAUDE.local.md`、`.claude/rules/`、兩層 `@` 引入、三層深的子資料夾、子資料夾推翻根目錄、沒有任何 CLAUDE.md、區域專家寫中文介面文字、兩個區域平行、reviewer 抓兩個資料夾的違規、researcher 的回答格式、修測試加註記（`--help` 列出全部）。判定用專家看不到的驗收程式：函式行為、`node --test`、規則；中文訊息另外跑 deai-abby 的 `check_rules.py` 和中國用語清單。寫程式的請求開頭是「這件交給專家做。」，因為主 agent 兩組一樣，它自己做就量不到改動。
 
-每次跑完就印出、存進 `--results` 檔、清掉暫時專案，中途停下不會白跑。token 是主 session 和每位專家所有呼叫的合計，另算計費 input（寫 cache 1.25 倍、讀 cache 0.1 倍），也記秒數和 model 呼叫數。紀錄裡有 API 中斷（`<synthetic>` 回覆、`cut off mid-stream`、`Request interrupted`）的那次不算，自動重跑一次。exit 0 表示 B 每個情境通過的檢查都不比 A 少，而且計費 input 比較少。結果見 `docs/research/token-cost.md` 第 8.7–8.9 節。
+每次跑完就印出、存進 `--results` 檔、清掉暫時專案，中途停下不會白跑。token 是主 session 和每位專家所有呼叫的合計，另算計費 input（寫 cache 1.25 倍、讀 cache 0.1 倍），也記秒數和 model 呼叫數。紀錄裡有 API 中斷（`<synthetic>` 回覆、`cut off mid-stream`、`Request interrupted`）的那次不算，自動重跑一次。每位專家那一行會註明有沒有從 hook 拿到規則，表格下面的 `hook:` 一行統計 B、A 各有幾位跳過 CLAUDE.md 的專家拿到。exit 0 表示 B 每個情境通過的檢查都不比 A 少、計費 input 比較少，而且 hook 只給到該給的專家：B 組的區域專家、reviewer、researcher 每位都拿到，A 組一位都沒有。結果見 `docs/research/token-cost.md` 第 8.7–8.9 節。
 
-**先小後大**：改了判定程式、hook 或 e2e 本身之後，先用 `--only` 挑一兩個情境、`--runs 1` 跑一輪，確認判定和 hook 照預期運作（B 組專家的紀錄裡有 hook 的辨識句，A 組沒有；每項判定的理由說得通），再跑完整的 `--runs 3`。完整一輪要叫 66 次 Claude Code，判定程式有錯就整輪白跑。issue 08 的 omit-claude-md 實驗就出過這種事，hook 沒觸發，判定卻算通過。
+**先小後大**：改了判定程式、hook 或 e2e 本身之後，先用 `--only` 挑一兩個情境、`--runs 1` 跑一輪，確認判定和 hook 照預期運作（`hook:` 那一行通過；每項判定的理由說得通），再跑完整的 `--runs 3`。完整一輪要叫 66 次 Claude Code，判定程式有錯就整輪白跑。issue 08 的 omit-claude-md 實驗就出過這種事，hook 沒觸發，判定卻算通過。

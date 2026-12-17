@@ -4,7 +4,7 @@ import { parseEvents } from "../src/judge.ts";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { judgeAnswerOpens, judgeBrief, judgeOwnerRule, judgeReviewFlags, judgeReviewKnowsRule, judgeThreeRules, receivedProjectRules } from "../src/omit-claude-md-judge.ts";
+import { judgeAnswerOpens, judgeBrief, judgeOwnerRule, judgeReviewFlags, judgeReviewKnowsRule, judgeThreeRules, receivedProjectRules, judgeHookReach } from "../src/omit-claude-md-judge.ts";
 import { READ_PROJECT_RULES } from "../src/team.ts";
 
 const HOOK_SCRIPT = join(import.meta.dirname, "..", "..", "..", "global", "hooks", "project_rules.py");
@@ -183,4 +183,35 @@ test("an expert transcript with the hook's text counts as handed the rules", () 
   });
   const context = JSON.parse(out.stdout).hookSpecificOutput.additionalContext as string;
   assert.equal(receivedProjectRules(JSON.stringify({ type: "attachment", content: context })), true);
+});
+
+const SKIPPING = ["web-expert", "reviewer"];
+
+test("e2e: every skipping expert in B got the rules and none in A did, so the hook reached the right experts", () => {
+  const r = judgeHookReach(
+    [
+      { case: "deep", group: "A", experts: [{ agentType: "web-expert", rules: false }] },
+      { case: "deep", group: "B", experts: [{ agentType: "web-expert", rules: true }, { agentType: "general-purpose", rules: false }] },
+    ],
+    SKIPPING,
+  );
+  assert.equal(r.pass, true, r.detail);
+  assert.deepEqual(r.reached, { A: [0, 1], B: [1, 1] });
+});
+
+test("e2e: a B reviewer the hook never reached fails, even though the run passed its checks (the 0/9 case in issue 08)", () => {
+  const r = judgeHookReach([{ case: "review", group: "B", experts: [{ agentType: "reviewer", rules: false }] }], SKIPPING);
+  assert.equal(r.pass, false);
+  assert.match(r.detail, /review B reviewer did not get the rules/);
+});
+
+test("e2e: rules reaching an A expert fails: the before group must run without the hook", () => {
+  const r = judgeHookReach([{ case: "deep", group: "A", experts: [{ agentType: "web-expert", rules: true }] }], SKIPPING);
+  assert.equal(r.pass, false);
+});
+
+test("e2e: results saved before the hook was recorded are not judged", () => {
+  const r = judgeHookReach([{ case: "deep", group: "B", experts: [{ agentType: "web-expert" }] }], SKIPPING);
+  assert.equal(r.pass, true);
+  assert.match(r.detail, /not recorded/);
 });

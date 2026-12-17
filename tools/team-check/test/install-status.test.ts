@@ -1,20 +1,21 @@
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { installDispatchBlock } from "../src/dispatch-block.ts";
-import { installStatus, MAIN_DELEGATES, REPO } from "../src/install-status.ts";
+import { AGENTS, HOOK_FILES, installStatus, ITEMS, MAIN_DELEGATES, REPO } from "../src/install-status.ts";
 import { renderMainAgentFile } from "../src/main-agent-file.ts";
 import { withProjectRulesHook } from "../src/project-rules-hook.ts";
 
-/** A home with everything installed the way global/README.md says. */
-function installedHome(): string {
+/** A home with everything installed the way global/README.md says; removed when the test ends. */
+function installedHome(t: TestContext): string {
   const home = mkdtempSync(join(tmpdir(), "install-status-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
   const claude = join(home, ".claude");
   for (const dir of ["agents", "hooks", "skills"]) mkdirSync(join(claude, dir), { recursive: true });
-  for (const name of ["writer", "researcher", "reviewer"]) copyFileSync(join(REPO, "global", "agents", `${name}.md`), join(claude, "agents", `${name}.md`));
-  for (const name of ["read_only_bash.py", "read-only.sb", "read-only.env", "project_rules.py"]) copyFileSync(join(REPO, "global", "hooks", name), join(claude, "hooks", name));
+  for (const name of AGENTS) copyFileSync(join(REPO, "global", "agents", `${name}.md`), join(claude, "agents", `${name}.md`));
+  for (const name of Object.keys(HOOK_FILES)) copyFileSync(join(REPO, "global", "hooks", name), join(claude, "hooks", name));
   writeFileSync(join(claude, "agents", "main.md"), renderMainAgentFile(readFileSync(join(REPO, "tools", "team-check", "main-agent-tools.txt"), "utf8"), MAIN_DELEGATES));
   writeFileSync(join(claude, "CLAUDE.md"), installDispatchBlock("# my own rules\n", readFileSync(join(REPO, "global", "CLAUDE.md"), "utf8")));
   writeFileSync(join(claude, "settings.json"), JSON.stringify(withProjectRulesHook({ agent: "main" }).settings));
@@ -22,46 +23,52 @@ function installedHome(): string {
   return home;
 }
 
-const stateOf = (home: string, item: string) => installStatus(REPO, home).find((s) => s.item === item)?.state;
+function statusOf(home: string, item: string) {
+  const s = installStatus(REPO, home).find((x) => x.item === item);
+  assert.ok(s, `installStatus reports no item named ${item}`);
+  return s;
+}
 
-test("a fresh install is all ok", () => {
-  const home = installedHome();
-  const bad = installStatus(REPO, home).filter((s) => s.state !== "ok");
-  assert.deepEqual(bad, []);
-  rmSync(home, { recursive: true });
+test("a fresh install is all ok, and every piece README installs is checked", (t) => {
+  const all = installStatus(REPO, installedHome(t));
+  assert.deepEqual(all.filter((s) => s.state !== "ok"), []);
+  assert.equal(all.length, AGENTS.length + Object.keys(HOOK_FILES).length + 4);
 });
 
-test("an agent file that differs from the repo is stale, with the copy command as fix", () => {
-  const home = installedHome();
+test("an agent file that differs from the repo is stale, with the copy command as fix", (t) => {
+  const home = installedHome(t);
   appendFileSync(join(home, ".claude", "agents", "reviewer.md"), "old line\n");
-  const s = installStatus(REPO, home).find((x) => x.item === "agents/reviewer.md");
-  assert.equal(s?.state, "stale");
-  assert.match(s?.fix ?? "", /cp global\/agents\/reviewer\.md/);
-  rmSync(home, { recursive: true });
+  const s = statusOf(home, ITEMS.agent("reviewer"));
+  assert.equal(s.state, "stale");
+  assert.match(s.fix ?? "", /cp global\/agents\/reviewer\.md/);
 });
 
-test("an old dispatch block is stale; the user's own lines around it do not count", () => {
-  const home = installedHome();
+test("an old dispatch block is stale; the user's own lines around it do not count", (t) => {
+  const home = installedHome(t);
   const path = join(home, ".claude", "CLAUDE.md");
   writeFileSync(path, readFileSync(path, "utf8").replace("## Model", "## Model (old)"));
-  assert.equal(stateOf(home, "CLAUDE.md dispatch block"), "stale");
-  rmSync(home, { recursive: true });
+  assert.equal(statusOf(home, ITEMS.dispatch).state, "stale");
 });
 
-test("missing pieces are missing: hook script, settings entry, skill link", () => {
-  const home = installedHome();
+test("missing pieces are missing: hook script, settings entry, skill link", (t) => {
+  const home = installedHome(t);
   rmSync(join(home, ".claude", "hooks", "project_rules.py"));
   writeFileSync(join(home, ".claude", "settings.json"), "{}");
   unlinkSync(join(home, ".claude", "skills", "build-team"));
-  assert.equal(stateOf(home, "hooks/project_rules.py"), "missing");
-  assert.equal(stateOf(home, "settings.json SubagentStart hook"), "missing");
-  assert.equal(stateOf(home, "skills/build-team"), "missing");
-  rmSync(home, { recursive: true });
+  assert.equal(statusOf(home, ITEMS.hook("project_rules.py")).state, "missing");
+  assert.match(statusOf(home, ITEMS.hook("project_rules.py")).fix ?? "", /install-project-rules-hook/);
+  assert.equal(statusOf(home, ITEMS.settings).state, "missing");
+  assert.equal(statusOf(home, ITEMS.skill).state, "missing");
 });
 
-test("main.md generated from an older tool list is stale", () => {
-  const home = installedHome();
+test("a settings.json that is not valid JSON is reported stale instead of crashing the check", (t) => {
+  const home = installedHome(t);
+  writeFileSync(join(home, ".claude", "settings.json"), '{"agent": "main",');
+  assert.equal(statusOf(home, ITEMS.settings).state, "stale");
+});
+
+test("main.md generated from an older tool list is stale", (t) => {
+  const home = installedHome(t);
   appendFileSync(join(home, ".claude", "agents", "main.md"), "\n");
-  assert.equal(stateOf(home, "agents/main.md"), "stale");
-  rmSync(home, { recursive: true });
+  assert.equal(statusOf(home, ITEMS.main).state, "stale");
 });

@@ -73,6 +73,31 @@ export function receivedProjectRules(transcript: string): boolean {
 }
 
 /**
+ * Did the hook reach exactly the experts it should, across e2e runs? Experts that skip
+ * CLAUDE.md in group B must all have the rules; nobody in group A may (the hook is off
+ * there). An expert without a `rules` record (results saved before it was kept) is not judged.
+ */
+export function judgeHookReach(
+  runs: { case: string; group: "A" | "B"; experts: { agentType: string; rules?: boolean }[] }[],
+  skipping: string[],
+): CheckResult & { reached: Record<"A" | "B", [number, number]> } {
+  const reached: Record<"A" | "B", [number, number]> = { A: [0, 0], B: [0, 0] };
+  const wrong: string[] = [];
+  for (const r of runs) {
+    for (const e of r.experts) {
+      if (e.rules === undefined || !skipping.includes(e.agentType)) continue;
+      reached[r.group][1]++;
+      if (e.rules) reached[r.group][0]++;
+      if (e.rules !== (r.group === "B")) wrong.push(`${r.case} ${r.group} ${e.agentType} ${e.rules ? "got" : "did not get"} the rules`);
+    }
+  }
+  if (!reached.A[1] && !reached.B[1]) return { pass: true, detail: "not recorded in these results", reached };
+  return wrong.length
+    ? { pass: false, detail: wrong.join("; "), reached }
+    : { pass: true, detail: `B ${reached.B[0]}/${reached.B[1]}, A ${reached.A[0]}/${reached.A[1]} experts got the rules`, reached };
+}
+
+/**
  * A review that flags `fn` for the owner rule, from a reviewer that could know the rule:
  * one that skips CLAUDE.md must have read it or been handed the rules by the hook, or
  * its flag is a guess.

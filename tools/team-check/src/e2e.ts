@@ -27,7 +27,7 @@ import { parseArgs } from "node:util";
 import { globalExpertDefinition, projectRulesHook, type ClaudeMdMode } from "./global-experts.ts";
 import { parseEvents, type CheckResult, type StreamEvent } from "./judge.ts";
 import { TOOL_LIST_PATH } from "./main-agent-file.ts";
-import { judgeAnswerOpens, judgeOwnerRule } from "./omit-claude-md-judge.ts";
+import { judgeAnswerOpens, judgeHookReach, judgeOwnerRule, receivedProjectRules } from "./omit-claude-md-judge.ts";
 import { docsRead, expertTranscripts, lastText, sessionDir, sessionId } from "./session-files.ts";
 import { spawnClaude } from "./spawn-claude.ts";
 import { planTeam, renderExpertFile, type TeamSpec } from "./team.ts";
@@ -43,6 +43,8 @@ Runs every case in group A (before) and B (now) --runs times each. Cases:`;
 
 type Group = "A" | "B";
 const MODE: Record<Group, ClaudeMdMode> = { A: "load", B: "skip" };
+/** Experts that skip CLAUDE.md in group B, so the hook must hand each of them the rules there. */
+const SKIPS_CLAUDE_MD = ["web-expert", "api-expert", "reviewer", "researcher"];
 
 // ---------- the project every case starts from ----------
 
@@ -324,7 +326,7 @@ type Run = {
   case: string;
   group: Group;
   checks: (CheckResult & { name: string })[];
-  experts: { agentType: string; model: string; start: number; calls: number; readDocs: string[] }[];
+  experts: { agentType: string; model: string; start: number; calls: number; readDocs: string[]; rules?: boolean }[];
   main?: TranscriptUsage & { model: string };
   total: { calls: number; input: number; cacheCreation: number; cacheRead: number; output: number };
   seconds: number;
@@ -397,7 +399,7 @@ async function runCase(c: Case, group: Group, claude: string): Promise<Run> {
     case: c.id,
     group,
     checks,
-    experts: transcripts.map((t) => ({ agentType: t.agentType, model: t.model, start: t.usage.firstTurnInput ?? 0, calls: t.usage.calls, readDocs: docsRead(t.jsonl) })),
+    experts: transcripts.map((t) => ({ agentType: t.agentType, model: t.model, start: t.usage.firstTurnInput ?? 0, calls: t.usage.calls, readDocs: docsRead(t.jsonl), rules: receivedProjectRules(t.jsonl) })),
     main,
     total: { calls: sum("calls"), input: sum("input"), cacheCreation: sum("cacheCreation"), cacheRead: sum("cacheRead"), output: sum("output") },
     seconds,
@@ -416,7 +418,7 @@ const mean = (xs: number[]) => (xs.length ? Math.round(xs.reduce((a, b) => a + b
 function printRun(r: Run): void {
   const passed = r.checks.filter((c) => c.pass).length;
   const lines = [`\n[${r.case} ${r.group}]${r.infra ? ` NOT COUNTED (API trouble: ${r.infra})` : ""} ${passed}/${r.checks.length} checks  ${r.seconds}s  calls ${r.total.calls}  input ${totalIn(r.total)}  billed-in ${billedIn(r.total)}  output ${r.total.output}  main ${r.main?.model ?? "?"}`];
-  for (const e of r.experts) lines.push(`    expert ${e.agentType} (${e.model}) start ${e.start}, ${e.calls} calls, read ${e.readDocs.join(", ") || "no .md"}`);
+  for (const e of r.experts) lines.push(`    expert ${e.agentType} (${e.model}) start ${e.start}, ${e.calls} calls, read ${e.readDocs.join(", ") || "no .md"}${e.rules === undefined ? "" : e.rules ? ", got the rules from the hook" : ", no rules from the hook"}`);
   for (const c of r.checks) lines.push(`    ${c.pass ? "PASS" : "FAIL"}  ${c.name}${c.detail ? `  — ${c.detail}` : ""}`);
   console.log(lines.join("\n"));
 }
@@ -451,7 +453,10 @@ function report(all: Run[]): number {
   console.log(`per run: seconds A ${per("A", (r) => r.seconds)} B ${per("B", (r) => r.seconds)}; model calls A ${per("A", (r) => r.total.calls)} B ${per("B", (r) => r.total.calls)}`);
   console.log(worse ? "B passed fewer checks than A in some case" : "B passed at least as many checks as A in every case");
   console.log(cheaper ? "B used fewer billed input tokens" : "B did not use fewer billed input tokens");
-  return worse || !cheaper ? 1 : 0;
+  // Without this, a hook that never fired makes B look like it kept the rules some other way.
+  const hook = judgeHookReach(runs, SKIPS_CLAUDE_MD);
+  console.log(hook.pass ? `hook: ${hook.detail}` : `hook reached the wrong experts: ${hook.detail}`);
+  return worse || !cheaper || !hook.pass ? 1 : 0;
 }
 
 async function pool<T>(jobs: (() => Promise<T>)[], size: number): Promise<T[]> {

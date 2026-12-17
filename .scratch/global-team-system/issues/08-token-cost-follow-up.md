@@ -103,4 +103,4 @@ hook 的範圍和 Claude Code 載入專案記憶一樣，另外連子資料夾�
 
 2026-12-17：完成，commit `6630f47`。採用建議 1、2 和檢查器新預設，加上專案規則 hook（已安裝）；建議 3、4 不改，建議 5 是使用習慣。端對端壓力測試第 5 輪：B 和 A 完成度相同（117/117），計費 input −30%，秒數和呼叫數都沒有變差。
 
-2026-12-17（結案後的回顧）：判定程式兩次誤判通過的情況都補了測試，加上 `npm run verify`、pre-commit 和 GitHub Actions；`docs/agents/issue-tracker.md` 補上一般票的開工和結案方式。e2e 第 6 輪改用裝好的 hook：完成度 B 117/117、A 116/117，計費 input −28%，每次 41.1 對 41.7 秒、呼叫數都是 8.3（`token-cost.md` 8.10 節）。
+2026-12-17（結案後的回顧）：判定程式兩次誤判通過的情況都補了測試，加上 `npm run verify`、pre-commit 和 GitHub Actions；`docs/agents/issue-tracker.md` 補上一般票的開工和結案方式。e2e 第 6 輪改用裝好的 hook：完成度 B 117/117、A 116/117，計費 input −28%，每次 41.1 對 41.7 秒、呼叫數都是 8.3（`token-cost.md` 8.10 節）。commit `1e86a12`；之後的工作記在 09。
