@@ -14,9 +14,6 @@ export type ClaudeMdMode = "load" | "skip";
 
 const PROJECT_RULES_HOOK = join(import.meta.dirname, "..", "..", "..", "global", "hooks", "project_rules.py");
 
-/** A sentence only the hook's text has (the expert line quotes 「# 專案規則」, so that cannot tell). */
-export const PROJECT_RULES_HOOK_MARK = "由 SubagentStart hook 附上";
-
 /**
  * Settings and environment that hand `agents` (experts that skip CLAUDE.md) the project
  * rules at start (global/hooks/project_rules.py), for a session's --settings. Agents

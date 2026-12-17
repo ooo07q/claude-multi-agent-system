@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { estimateTokens, planTeam, READ_PROJECT_RULES, renderExpertFile, renderExpertFiles, type ExpertSpec } from "../src/team.ts";
+import { estimateTokens, planTeam, READ_PROJECT_RULES, sha256, renderExpertFile, renderExpertFiles, type ExpertSpec } from "../src/team.ts";
 
 const TOOL_LIST = "Read, Edit\nAgent(general-purpose, web-fetch)\n";
 const USER_AGENTS = [{ name: "reviewer", description: "通用審查專家。" }];
@@ -92,12 +92,6 @@ test("writes only inside .claude/: the project's own CLAUDE.md is never touched"
   assert.match(plan.writes[".claude/CLAUDE.md"]!, /^<!-- team:start.*-->\n## 團隊\n/);
 });
 
-test("the spec is recorded in .claude/team.json for the next run", () => {
-  const spec = { experts: [WEB], shared: ["shared/**"], delegates: ["reviewer"] };
-  const recorded = JSON.parse(planTeam({}, spec, TOOL_LIST, USER_AGENTS).writes[".claude/team.json"]!);
-  assert.deepEqual(recorded, spec);
-});
-
 const INVALID: [string, unknown, RegExp][] = [
   ["not an object", "web-expert", /team spec must be an object/],
   ["no experts", { experts: [] }, /at least one expert/],
@@ -186,7 +180,8 @@ test("re-running proposes a diff: kept experts unchanged, new ones added, droppe
   const before = { experts: [WEB, API], shared: ["shared/**"] };
   const after = { experts: [WEB, { ...API, tests: ["npm test -- api", "api/**/*.test.ts"] }, MOBILE], shared: ["shared/**", "package.json"] };
   const plan = planTeam(built(before), after, TOOL_LIST);
-  assert.match(plan.summary, /^= web-expert 不變$/m);
+  assert.match(plan.summary, /^~ web-expert（區域專家，sonnet）：共用檔案清單更新$/m);
+  assert.match(plan.summary, /^ {4}\+ - 共用檔案：`shared\/\*\*`、`package.json` 不歸你。/m);
   assert.match(plan.summary, /^~ api-expert（區域專家，sonnet）：改了 tests$/m);
   assert.match(plan.summary, /^\+ mobile-expert（區域專家，sonnet）/m);
   assert.match(plan.summary, /^共用檔案（不歸任何專家）：`shared\/\*\*`、`package.json`（新增 `package.json`）$/m);
@@ -253,12 +248,6 @@ test("warns before deleting a dropped expert's file that was edited by hand", ()
   assert.match(plan.summary, /^注意：\.claude\/agents\/api-expert\.md 在上次建隊後被手改過，刪除會丟掉手改的內容$/m);
 });
 
-test("warns when main.md differs from what the last run wrote", () => {
-  const spec = { experts: [WEB] };
-  const plan = planTeam(built(spec, { ".claude/agents/main.md": "edited\n" }), spec, TOOL_LIST);
-  assert.match(plan.summary, /^注意：\.claude\/agents\/main\.md 和上次建隊寫的不同（手改過，或工具清單更新了），寫入會覆蓋它$/m);
-});
-
 const WEB_EXPERT: ExpertSpec = {
   name: "web-expert",
   kind: "region",
@@ -302,4 +291,58 @@ test("build-team writes region experts that skip CLAUDE.md, and capability exper
   assert.ok(files["web-expert"].includes(READ_PROJECT_RULES));
   assert.doesNotMatch(files["copy-expert"], /omitClaudeMd/);
   assert.match(files["copy-expert"], /^- 專案規則在專案的 CLAUDE.md，照它做。$/m);
+});
+
+// Issue 10: build-team compared expert files against the old team re-rendered with
+// the *current* template, so a template change (08 added omitClaudeMd) flagged every
+// region expert as edited by hand. It must compare against what it actually wrote.
+/** A project built by an older template: region experts without omitClaudeMd. */
+function builtWithOldTemplate(spec: { experts: ExpertSpec[] }): Record<string, string> {
+  const project = built(spec);
+  for (const e of spec.experts) project[`.claude/agents/${e.name}.md`] = renderExpertFile(e, []);
+  const record = JSON.parse(project[".claude/team.json"]!);
+  for (const e of spec.experts) record.written[`.claude/agents/${e.name}.md`] = sha256(renderExpertFile(e, []));
+  project[".claude/team.json"] = `${JSON.stringify(record, null, 2)}\n`;
+  return project;
+}
+
+test("a template update is not reported as a hand edit, and the proposal says the template changed", () => {
+  const spec = { experts: [WEB as ExpertSpec] };
+  const plan = planTeam(builtWithOldTemplate(spec), spec, TOOL_LIST);
+  assert.ok(".claude/agents/web-expert.md" in plan.writes);
+  assert.doesNotMatch(plan.summary, /手改/);
+  assert.match(plan.summary, /^~ web-expert（區域專家，sonnet）：範本更新$/m);
+  assert.match(plan.summary, /^ {4}\+ omitClaudeMd: true$/m);
+  assert.match(plan.summary, /^ {4}- - 專案規則在專案的 CLAUDE.md，照它做。$/m);
+});
+
+test("the record keeps what each agent file was written as, and the spec is still read back as the spec", () => {
+  const spec = { experts: [WEB], delegates: ["reviewer"] };
+  const plan = planTeam({}, spec, TOOL_LIST, USER_AGENTS);
+  const { written, ...rest } = JSON.parse(plan.writes[".claude/team.json"]!);
+  assert.deepEqual(rest, spec);
+  assert.equal(written[".claude/agents/web-expert.md"], sha256(plan.writes[".claude/agents/web-expert.md"]!));
+  assert.equal(written[".claude/agents/main.md"], sha256(plan.writes[".claude/agents/main.md"]!));
+  // The skill starts from the record, so a spec that still carries `written` is accepted.
+  assert.deepEqual(planTeam(built(spec), { ...spec, written }, TOOL_LIST, USER_AGENTS).errors, []);
+});
+
+test("main.md rewritten for a new tool list is not a hand edit; editing it by hand still is", () => {
+  const spec = { experts: [WEB] };
+  const updated = planTeam(built(spec), spec, "Read, Edit, Grep\nAgent(general-purpose, web-fetch)\n");
+  assert.ok(".claude/agents/main.md" in updated.writes);
+  assert.doesNotMatch(updated.summary, /注意/);
+  assert.match(updated.summary, /^~ 主 agent（\.claude\/agents\/main\.md）$/m);
+  assert.match(updated.summary, /^ {4}\+ tools: Read, Edit, Grep, Agent/m);
+  const edited = planTeam(built(spec, { ".claude/agents/main.md": "edited\n" }), spec, TOOL_LIST);
+  assert.match(edited.summary, /^注意：\.claude\/agents\/main\.md 在上次建隊後被手改過，寫入會蓋掉手改的內容$/m);
+});
+
+test("a record from before written contents were kept cannot tell a hand edit from a template update, and says so", () => {
+  const spec = { experts: [WEB as ExpertSpec] };
+  const project = builtWithOldTemplate(spec);
+  const { written: _, ...old } = JSON.parse(project[".claude/team.json"]!);
+  project[".claude/team.json"] = `${JSON.stringify(old, null, 2)}\n`;
+  const plan = planTeam(project, spec, TOOL_LIST);
+  assert.match(plan.summary, /^注意：\.claude\/agents\/web-expert\.md 和用現在的範本重新產生的不同：可能手改過，也可能是範本更新了（這份建隊紀錄沒記下寫入的內容）；寫入會覆蓋它$/m);
 });

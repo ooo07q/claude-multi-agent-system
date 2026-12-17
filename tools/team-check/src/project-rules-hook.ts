@@ -1,6 +1,12 @@
 // The SubagentStart hook that hands experts which skip CLAUDE.md the project rules
 // (global/hooks/project_rules.py), as an entry in ~/.claude/settings.json.
 
+/**
+ * A sentence only the hook's text has, to tell from a transcript that the hook ran
+ * (the expert line quotes 「# 專案規則」, so that cannot tell).
+ */
+export const PROJECT_RULES_HOOK_MARK = "由 SubagentStart hook 附上";
+
 export const PROJECT_RULES_COMMAND = '/usr/bin/python3 "$HOME/.claude/hooks/project_rules.py"';
 
 type Settings = Record<string, unknown>;

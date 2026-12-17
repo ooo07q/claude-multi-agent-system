@@ -21,7 +21,7 @@ node src/cli.ts <專案資料夾> --agent lead --allow alpha --deny beta,Explore
 
 ## 測試：`npm run verify`
 
-`npm run verify` 依序跑型別檢查、`npm test` 和 `global/hooks` 的 Python 測試，pre-commit（`.githooks/`）和 GitHub Actions 都跑這一個。判定程式的測試除了確認該過的會過，也要餵它真的發生過的失敗，確認會判不過；`test/omit-claude-md.test.ts` 末段就是兩個例子。`test/global-experts.test.ts` 確認 `global/agents/` 裡那一行和 `team.ts` 的 `READ_PROJECT_RULES` 一致，以及 hook 的辨識句只出現在 hook 的輸出。
+`npm run verify` 依序跑型別檢查、`npm test` 和 `global/hooks` 的 Python 測試，pre-commit（`.githooks/`）和 GitHub Actions 都跑這一個。判定程式的測試除了確認該過的會過，也要餵它真的發生過的失敗，確認會判不過；`test/omit-claude-md.test.ts` 末段用的是 08 兩次誤判的原始專家紀錄（`test/fixtures/reviewer-*.jsonl`，只留專家的系統提示、對話和工具呼叫，本機路徑換掉）。`test/global-experts.test.ts` 確認 `global/agents/` 裡那一行和 `team.ts` 的 `READ_PROJECT_RULES` 一致，以及 hook 的辨識句只出現在 hook 的輸出。
 
 **只用 Haiku**：主 session 用 `--model haiku`，委派時也指定 `model: "haiku"`，所以專家檔裡設的 model 不會生效。只要這次執行用到 Haiku 以外的 model，該項就判定失敗。實測發現，`CLAUDE_CODE_SUBAGENT_MODEL` 環境變數蓋不過專家檔的 `model`。
 
@@ -63,11 +63,11 @@ node src/team-cli.ts apply <專案> < spec.json # 同 plan，然後寫入
 node src/team-cli.ts check <專案>             # 對寫好的團隊跑 cli.ts --allow <團隊> --deny <團隊外的內建專家> --tools
 ```
 
-- 只寫 `.claude/` 裡的檔：`team.json`（建隊紀錄，下次叫用時比對用）、`agents/main.md`（從 `main-agent-tools.txt` 產生）、每位專家的 `agents/<name>.md`、`CLAUDE.md` 裡 `team:start` / `team:end` 之間的團隊段落（範圍與共用檔案，主 agent 分派時讀）。Claude Code 會把 `.claude/CLAUDE.md` 和專案根目錄的 `CLAUDE.md` 一起載入成專案記憶，所以專案自己的 `CLAUDE.md` 不必動（Lumen 試建只能在 `.claude/` 加檔）。
+- 只寫 `.claude/` 裡的檔：`team.json`（建隊紀錄：團隊規格，加上 `written` 記下每個 agent 檔寫入時的 sha256，下次叫用時比對用）、`agents/main.md`（從 `main-agent-tools.txt` 產生）、每位專家的 `agents/<name>.md`、`CLAUDE.md` 裡 `team:start` / `team:end` 之間的團隊段落（範圍與共用檔案，主 agent 分派時讀）。Claude Code 會把 `.claude/CLAUDE.md` 和專案根目錄的 `CLAUDE.md` 一起載入成專案記憶，所以專案自己的 `CLAUDE.md` 不必動（Lumen 試建只能在 `.claude/` 加檔）。
 - 專家檔的內容只從規格的範圍欄位產生（範圍、檔案、測試、共用檔案、skill），規格沒有放 prompt 的欄位，未知欄位一律拒絕：專案規則只能留在專案 `CLAUDE.md`。
 - 區域專家設 `omitClaudeMd: true`，不載入 CLAUDE.md（全域的寫作規則它用不到）。專案規則由 SubagentStart hook `global/hooks/project_rules.py` 在開工時附上；專家檔裡的 `READ_PROJECT_RULES` 是沒裝 hook 時的備援，寫明要讀哪些檔。能力型專家可能要寫給使用者看的文字，照常載入。實測見 `docs/research/token-cost.md` 第 4、8 節。
 - 擋下會出問題的規格：共用檔案出現在專家的 `files` 裡、兩位區域專家的 `files` 重疊（能力型專家可以橫跨區域）、`delegates` 不是內建或使用者層的專家（打錯字會讓那位專家悄悄消失）。專家和使用者層專家同名時只提示，因為專案那位本來就會取代它。
-- 再次叫用：以 `team.json` 為上一版，列出每位專家 `=` 不變、`~` 改了哪些欄位、`+` 新增、`-` 移除，只寫內容有變的檔。只刪上次由建隊產生的專家檔；不是建隊產生的 agent 檔會被標出來，不刪。產生的檔被手改過，不論接下來要覆蓋還是刪除，都會標出來。
+- 再次叫用：以 `team.json` 為上一版，列出每位專家 `=` 不變、`~` 改了哪些欄位、`+` 新增、`-` 移除，只寫內容有變的檔。規格沒變但檔案會重寫的專家（範本更新、共用檔案清單更新、還原手改）也標 `~`，底下列出會刪掉和加上的行；主 agent 檔要重寫時同樣列出來。只刪上次由建隊產生的專家檔；不是建隊產生的 agent 檔會被標出來，不刪。手改的判斷是拿檔案和 `written` 記的雜湊比，範本改了不會被當成手改；沒有 `written` 的舊建隊紀錄分不出這兩種情況，提案會直接說分不出來。被手改過的檔，不論接下來要覆蓋還是刪除，都會標出來。
 - description 預算：Claude Code 2.1.332 在所有非內建 agent 的 `name: description` 合計超過 15000 token 時警告（`large-agent-descriptions`）。`plan` 用保守的估法（CJK 字一字一 token，其他四字元一 token）把專案團隊、`main` 和 `~/.claude/agents/` 的專家加總（同名時算專案那份），超過就拒絕。plugin 帶的 agent 沒有算進去。
 
 端對端驗證（spec「建隊 skill 也用同一個方法驗」）。第 2b 步預設直接採用 skill 在 `apply` 之後自己跑的團隊檢查輸出（工具印的，不是模型轉述），skill 沒跑或沒過才自己再跑一次；加 `--rerun-check` 時一律自己跑：

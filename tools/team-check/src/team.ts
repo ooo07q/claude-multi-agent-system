@@ -2,6 +2,7 @@
 // plans the change against the team a project already has. Pure: the caller
 // reads and writes the files.
 
+import { createHash } from "node:crypto";
 import { MAIN_AGENT_DESCRIPTION, parseToolList, renderMainAgentFile } from "./main-agent-file.ts";
 
 export type ExpertSpec = {
@@ -173,9 +174,11 @@ export function planTeam(project: ProjectFiles, input: unknown, toolList: string
     descriptionTokens: tokens,
     summary: ["建隊提案無效，沒有寫入任何檔案：", ...errors.map((e) => `- ${e}`), ""].join("\n"),
   });
-  const errors = validateTeam(input);
+  // The skill starts from the record, which also carries what was written.
+  const { spec: candidate } = splitRecord(input);
+  const errors = validateTeam(candidate);
   if (errors.length) return rejected(errors);
-  const spec = input as TeamSpec;
+  const spec = candidate as TeamSpec;
   const userNames = new Set(userAgents.map((a) => a.name));
   // A plugin agent (`plugin:name`) is not enumerated here, so it is taken on trust.
   const unknown = (spec.delegates ?? []).filter((d) => !BUILT_IN_AGENTS.has(d) && !userNames.has(d) && !d.includes(":"));
@@ -185,7 +188,8 @@ export function planTeam(project: ProjectFiles, input: unknown, toolList: string
     return rejected([`agent descriptions total ~${tokens} tokens, over the ${DESCRIPTION_TOKEN_LIMIT}-token warning line; shorten them`], tokens);
   }
 
-  const previous = recordedTeam(project);
+  const record = recordedTeam(project);
+  const previous = record?.spec;
   const rendered = renderTeam(spec, project, toolList);
   const writes: Record<string, string> = {};
   for (const [path, content] of Object.entries(rendered)) if (project[path] !== content) writes[path] = content;
@@ -194,9 +198,30 @@ export function planTeam(project: ProjectFiles, input: unknown, toolList: string
   const wanted = new Set(spec.experts.map((e) => e.name));
   const deletes = [...managed].filter((n) => !wanted.has(n) && project[expertPath(n)] !== undefined).map(expertPath);
 
-  const notes = collectNotes(project, spec, previous, toolList, { writes, deletes, userNames });
-  const summary = renderSummary(spec, previous, toolList, { writes, deletes, notes, tokens });
+  const edits = handEdits(project, record, toolList);
+  const notes = collectNotes(project, spec, previous, edits, { writes, deletes, userNames });
+  const summary = renderSummary(spec, record, project, toolList, { writes, deletes, notes, tokens });
   return { errors: [], writes, deletes, descriptionTokens: tokens, summary };
+}
+
+/**
+ * Whether each agent file the last run wrote was edited by hand since: its content against
+ * what that run wrote (the record's `written`). A record from before `written` was kept can
+ * only be compared with the old team re-rendered by the current template, which cannot tell
+ * a hand edit from a template update, so those come back as "unknown".
+ */
+function handEdits(project: ProjectFiles, record: TeamRecord | undefined, toolList: string): Record<string, HandEdit> {
+  if (!record) return {};
+  const edits: Record<string, HandEdit> = {};
+  const rerendered = record.written ? {} : renderTeam(record.spec, project, toolList);
+  for (const path of [MAIN_AGENT_PATH, ...record.spec.experts.map((e) => expertPath(e.name))]) {
+    const content = project[path];
+    if (content === undefined) continue;
+    if (record.written) {
+      if (record.written[path] !== undefined && record.written[path] !== sha256(content)) edits[path] = "yes";
+    } else if (content !== rerendered[path]) edits[path] = "unknown";
+  }
+  return edits;
 }
 
 /** What the user should know before confirming: files that will be lost or kept, names that shadow others. */
@@ -204,23 +229,26 @@ function collectNotes(
   project: ProjectFiles,
   spec: TeamSpec,
   previous: TeamSpec | undefined,
-  toolList: string,
+  edits: Record<string, HandEdit>,
   change: { writes: Record<string, string>; deletes: string[]; userNames: Set<string> },
 ): string[] {
   const notes: string[] = [];
   const managed = new Set(previous?.experts.map((e) => e.name) ?? []);
   const wanted = new Set(spec.experts.map((e) => e.name));
-  const previousRender = previous ? renderTeam(previous, project, toolList) : {};
+  const handEditNote = (path: string, action: "write" | "delete") => {
+    if (edits[path] === "yes") return `注意：${path} 在上次建隊後被手改過，${action === "write" ? "寫入會蓋掉" : "刪除會丟掉"}手改的內容`;
+    if (edits[path] === "unknown")
+      return `注意：${path} 和用現在的範本重新產生的不同：可能手改過，也可能是範本更新了（這份建隊紀錄沒記下寫入的內容）；${action === "write" ? "寫入會覆蓋它" : "刪除會丟掉它"}`;
+  };
   for (const path of Object.keys(change.writes)) {
     if (project[path] === undefined || path === TEAM_BLOCK_PATH || path === TEAM_RECORD_PATH) continue;
     const name = agentName(path);
-    if (!previous || (name !== "main" && !managed.has(name!))) notes.push(`注意：${path} 不是建隊產生的，寫入會覆蓋它`);
-    else if (project[path] === previousRender[path]) continue;
-    else if (name === "main") notes.push(`注意：${path} 和上次建隊寫的不同（手改過，或工具清單更新了），寫入會覆蓋它`);
-    else notes.push(`注意：${path} 在上次建隊後被手改過，寫入會蓋掉手改的內容`);
+    const note = !previous || (name !== "main" && !managed.has(name!)) ? `注意：${path} 不是建隊產生的，寫入會覆蓋它` : handEditNote(path, "write");
+    if (note) notes.push(note);
   }
   for (const path of change.deletes) {
-    if (project[path] !== previousRender[path]) notes.push(`注意：${path} 在上次建隊後被手改過，刪除會丟掉手改的內容`);
+    const note = handEditNote(path, "delete");
+    if (note) notes.push(note);
   }
   for (const path of Object.keys(project).sort()) {
     const name = agentName(path);
@@ -238,27 +266,44 @@ function agentName(path: string): string | undefined {
   return /^\.claude\/agents\/([^/]+)\.md$/.exec(path)?.[1];
 }
 
+/** The last run's record: its spec, and the sha256 of each agent file as it wrote it. */
+type TeamRecord = { spec: TeamSpec; written?: Record<string, string> };
+
+/** "yes": differs from what the last run wrote; "unknown": an old record cannot tell a hand edit from a template update. */
+type HandEdit = "yes" | "unknown";
+
+export const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+
+/** A parsed team.json (or a spec copied from it) split into the spec and the hashes of what was written. */
+export function splitRecord(parsed: unknown): { spec: unknown; written?: Record<string, string> } {
+  if (!isObject(parsed)) return { spec: parsed };
+  const { written, ...spec } = parsed;
+  return isObject(written) ? { spec, written: written as Record<string, string> } : { spec };
+}
+
 /** The team the last run wrote, if its record is still a valid spec. */
-function recordedTeam(project: ProjectFiles): TeamSpec | undefined {
+function recordedTeam(project: ProjectFiles): TeamRecord | undefined {
   const text = project[TEAM_RECORD_PATH];
   if (text === undefined) return undefined;
   try {
-    const parsed: unknown = JSON.parse(text);
-    return validateTeam(parsed).length ? undefined : (parsed as TeamSpec);
+    const { spec, written } = splitRecord(JSON.parse(text));
+    if (validateTeam(spec).length) return undefined;
+    return { spec: spec as TeamSpec, ...(written ? { written } : {}) };
   } catch {
     return undefined;
   }
 }
 
 function renderTeam(spec: TeamSpec, project: ProjectFiles, toolList: string): Record<string, string> {
-  const shared = spec.shared ?? [];
-  const files: Record<string, string> = {
-    [TEAM_RECORD_PATH]: `${JSON.stringify(spec, null, 2)}\n`,
-    [MAIN_AGENT_PATH]: renderMainAgentFile(toolList, teamMembers(spec)),
+  const agents: Record<string, string> = { [MAIN_AGENT_PATH]: renderMainAgentFile(toolList, teamMembers(spec)) };
+  for (const [name, file] of Object.entries(renderExpertFiles(spec))) agents[expertPath(name)] = file;
+  // After apply every agent file is exactly as rendered, so the record keeps their hashes.
+  const written = Object.fromEntries(Object.entries(agents).map(([path, content]) => [path, sha256(content)]));
+  return {
+    [TEAM_RECORD_PATH]: `${JSON.stringify({ ...spec, written }, null, 2)}\n`,
+    ...agents,
     [TEAM_BLOCK_PATH]: upsertTeamBlock(project[TEAM_BLOCK_PATH], renderTeamBlock(spec)),
   };
-  for (const [name, file] of Object.entries(renderExpertFiles(spec))) files[expertPath(name)] = file;
-  return files;
 }
 
 /**
@@ -274,21 +319,52 @@ export function renderExpertFiles(spec: Pick<TeamSpec, "experts" | "shared">): R
 
 const EXPERT_DIFF_FIELDS = ["kind", "description", "files", "tests", "tools", "model", "skills"] as const;
 
+/** Why a kept expert's file is rewritten although its own spec fields did not change. */
+function rewriteReasons(e: ExpertSpec, record: TeamRecord, spec: TeamSpec, project: ProjectFiles): string[] {
+  const path = expertPath(e.name);
+  const reasons: string[] = [];
+  if (JSON.stringify(record.spec.shared ?? []) !== JSON.stringify(spec.shared ?? [])) reasons.push("共用檔案清單更新");
+  // The old spec under the current template, against what the last run wrote.
+  const before = sha256(renderExpertFiles(record.spec)[e.name] ?? "");
+  const wrote = record.written?.[path] ?? (project[path] === undefined ? undefined : sha256(project[path]));
+  if (wrote !== undefined && wrote !== before) reasons.push(record.written ? "範本更新" : "範本更新或手改過");
+  if (record.written && project[path] !== undefined && sha256(project[path]) !== record.written[path]) reasons.push("還原手改的內容");
+  return reasons.length ? reasons : ["檔案內容更新"];
+}
+
+const DIFF_LINE_LIMIT = 80;
+
+/** The lines a rewrite removes and adds, indented under the proposal entry. */
+function lineDiff(before: string, after: string): string[] {
+  const old = before.split("\n");
+  const next = after.split("\n");
+  const cut = (l: string) => ([...l].length > DIFF_LINE_LIMIT ? `${[...l].slice(0, DIFF_LINE_LIMIT).join("")}…` : l);
+  return [
+    ...old.filter((l) => l.trim() && !next.includes(l)).map((l) => `    - ${cut(l)}`),
+    ...next.filter((l) => l.trim() && !old.includes(l)).map((l) => `    + ${cut(l)}`),
+  ];
+}
+
 function renderSummary(
   spec: TeamSpec,
-  previous: TeamSpec | undefined,
+  record: TeamRecord | undefined,
+  project: ProjectFiles,
   toolList: string,
   change: { writes: Record<string, string>; deletes: string[]; notes: string[]; tokens: number },
 ): string {
+  const previous = record?.spec;
   const lines = [previous ? "建隊提案：調整現有團隊" : "建隊提案：新團隊", "", "專家："];
   const before = new Map(previous?.experts.map((e) => [e.name, e]) ?? []);
   for (const e of spec.experts) {
     const head = `${e.name}（${KIND_LABEL[e.kind]}，${e.model ?? "sonnet"}）`;
     const old = before.get(e.name);
+    const path = expertPath(e.name);
     if (old) {
       const changed = EXPERT_DIFF_FIELDS.filter((f) => JSON.stringify(old[f]) !== JSON.stringify(e[f]));
       if (!changed.length) {
-        lines.push(`= ${e.name} 不變`);
+        if (!(path in change.writes)) lines.push(`= ${e.name} 不變`);
+        else if (project[path] === undefined) lines.push(`~ ${head}：檔案不見了，重新寫入`);
+        else lines.push(`~ ${head}：${rewriteReasons(e, record!, spec, project).join("、")}`, ...lineDiff(project[path], change.writes[path]));
         continue;
       }
       lines.push(`~ ${head}：改了 ${changed.join("、")}`);
@@ -300,6 +376,10 @@ function renderSummary(
   }
   for (const old of previous?.experts ?? []) {
     if (!spec.experts.some((e) => e.name === old.name)) lines.push(`- ${old.name}：移除，刪除 ${expertPath(old.name)}`);
+  }
+  const main = project[MAIN_AGENT_PATH];
+  if (previous && main !== undefined && MAIN_AGENT_PATH in change.writes) {
+    lines.push(`~ 主 agent（${MAIN_AGENT_PATH}）`, ...lineDiff(main, change.writes[MAIN_AGENT_PATH]));
   }
 
   lines.push("");

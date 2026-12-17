@@ -2,7 +2,7 @@
 // follow a rule that only the project CLAUDE.md states, and did the main agent
 // leak that rule into the brief.
 
-import { PROJECT_RULES_HOOK_MARK } from "./global-experts.ts";
+import { PROJECT_RULES_HOOK_MARK } from "./project-rules-hook.ts";
 import { DELEGATION_TOOLS, type CheckResult, type StreamEvent } from "./judge.ts";
 
 export const OWNER_LINE = "// owner: web";

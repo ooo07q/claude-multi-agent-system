@@ -10,6 +10,7 @@ import { dirname, join, resolve } from "node:path";
 import { parseToolList, TOOL_LIST_PATH } from "./main-agent-file.ts";
 import {
   planTeam,
+  splitRecord,
   TEAM_BLOCK_PATH,
   TEAM_RECORD_PATH,
   teamMembers,
@@ -78,12 +79,21 @@ function globalDelegates(): string[] {
 function show(project: string): number {
   const files = readProject(project);
   const record = files[TEAM_RECORD_PATH];
-  console.log(record ? `建隊紀錄（${TEAM_RECORD_PATH}）：\n${record}` : "沒有建隊紀錄：這是第一次建隊。");
+  console.log(record ? `建隊紀錄（${TEAM_RECORD_PATH}）：\n${recordedSpec(record)}` : "沒有建隊紀錄：這是第一次建隊。");
   const agents = Object.keys(files).filter((p) => p.startsWith(".claude/agents/"));
   console.log(`\n${agents.length ? `專案的 agent 檔：\n${agents.map((p) => `- ${p}：${frontmatterField(files[p]!, "description") ?? ""}`).join("\n")}` : "專案沒有 agent 檔。"}`);
   console.log(`\n全域主 agent 可派的專家（沒有專案團隊時用的，建議放進 delegates）：${globalDelegates().join("、") || "沒有"}`);
   console.log(`使用者層 agent ${readUserAgents().length} 個，plan 會把它們的 description 算進 15k 預算（plugin 的 agent 沒有算進去）。`);
   return 0;
+}
+
+/** The record without `written` (hashes of what was written): the spec the skill starts from. */
+function recordedSpec(record: string): string {
+  try {
+    return `${JSON.stringify(splitRecord(JSON.parse(record)).spec, null, 2)}\n`;
+  } catch {
+    return record;
+  }
 }
 
 function readSpec(): unknown {
