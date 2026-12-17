@@ -4,7 +4,7 @@
 
 **Blocked by:** 無
 
-**Status:** claimed
+**Status:** resolved
 
 ## 發現（2026-12-18，09 的 e2e）
 
@@ -48,4 +48,5 @@
 
 - 判定修正：第一次出表時 review 的 B 組是 22/24。兩次失敗的 reviewer 其實都點出了 `listUsers` 違反 fetch 規則，只是寫在「## api/users.ts（listUsers）」小標題底下，距離超過判定看的 3 行。判定改成 `flagsRuleBreak`：提到函式的那一行和後兩行，或標題提到函式的那一整段。兩份真實報告放進 `test/fixtures/review-fetch-flag-under-heading-*.md` 當測試。用新判定重判全部 16 次 review，A 組 8 次結果不變，B 組只有這兩次改判通過。
 - 安裝：`install-dispatch.ts` 換掉 `~/.claude/CLAUDE.md` 標記之間那段，備份在 `~/.claude/backups/CLAUDE.md.before-install-dispatch-2026-12-17T20-15-37-282Z`；`install-status` 11 項都是 ok。
-- 待補：新規則量測時放在系統提示，裝好後位置不同。用裝好的版本跑 research、review 各 3 次、parallel、deep 各 1 次確認，結果出來後補記在這裡再結案。
+- 用裝好的版本確認（量測時規則放在系統提示，裝好後在 CLAUDE.md，位置不同）：一般模式跑 research、review 各 3 次，parallel、deep 各 1 次，兩組的主 agent 都讀裝好的規則。檢查全過，派到背景的專家 A 0/9、B 0/9，主 agent 每次 2.6 次呼叫（安裝前 3.1）。這一輪 A、B 比的是專家要不要讀 CLAUDE.md，跟分派規則無關。
+- commit：`64a9567`（待做四項）、`9c109aa`（說明文件重寫）、`11d71de`（分派規則、`--dispatch-diff`、review 判定）。
