@@ -50,7 +50,7 @@ node "${CLAUDE_SKILL_DIR}/team.ts" check .   # 對寫好的團隊跑團隊檢查
 - model 預設 `sonnet`；寫稿或簡單的事用 `haiku`。
 - `description` 是主 agent 決定派給誰時讀的一行：寫範圍（哪一塊、哪些資料夾），不寫做法。所有 agent 的 description 合計不能超過 15k token，`plan` 會檢查。
 - `delegates` 放這個專案也要能派的其他專家。專案主 agent 檔會整份取代全域那份，所以 `show` 列出的全域專家沒放進來就派不到；預設全部放進來，除非使用者說不要。名稱要是內建專家或使用者層專家，`plan` 會擋下打錯的名字。`general-purpose`、`web-fetch` 固定都有，不用寫。
-- 專案規則（口吻、技術選擇、禁止事項）留在專案的 `CLAUDE.md`，規格裡沒有放它們的欄位。專家會自己讀 `CLAUDE.md`。
+- 專案規則（口吻、技術選擇、禁止事項）留在專案的 `CLAUDE.md`，規格裡沒有放它們的欄位。區域專家設了 `omitClaudeMd: true`，開工時不自動載入 `CLAUDE.md`，改由專案規則 hook 附上專案的 `CLAUDE.md`、`CLAUDE.local.md`、`.claude/CLAUDE.md`、`.claude/rules` 和子資料夾的 `CLAUDE.md`（含 `@` 引入）；沒有 hook 時，專家檔裡有一行叫它自己讀。能力型專家照常載入 `CLAUDE.md`。
 
 規格格式：
 
