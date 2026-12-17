@@ -9,6 +9,7 @@
     "team": "node src/team-cli.ts",
     "build-team-check": "node src/build-team-check.ts",
     "omit-claude-md": "node src/omit-claude-md.ts",
+    "install-status": "node src/install-status.ts",
     "test": "node --test \"test/**/*.test.ts\"",
     "typecheck": "tsc --noEmit",
     "verify": "tsc --noEmit && node --test \"test/**/*.test.ts\" && cd ../../global/hooks && /usr/bin/python3 -m unittest -q"

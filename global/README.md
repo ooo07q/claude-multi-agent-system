@@ -24,6 +24,8 @@ ln -s "$PWD/global/skills/build-team" ~/.claude/skills/build-team
 
 再在 `~/.claude/settings.json` 加上 `"agent": "main"`，每個 session 就都以主 agent 啟動。改之前先備份原檔。
 
+裝好之後，或 repo 裡這些檔改過之後，從 repo 根目錄跑 `node tools/team-check/src/install-status.ts`。它對照 `~/.claude` 裡每一份安裝的檔和 repo 裡的來源，逐項印出 ok、stale（內容不同）或 missing，不對的那項附上修正指令。只讀不寫；全部 ok 時 exit 0，否則 exit 1。CI 碰不到 `~/.claude`，所以這一步要在本機自己跑。
+
 驗證：
 
 ```sh
