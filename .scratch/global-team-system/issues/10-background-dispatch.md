@@ -30,3 +30,22 @@
 - 建隊提案：規格沒變但檔案會重寫的專家標 `~`，寫出原因（範本更新、共用檔案清單更新、還原手改的內容），底下列出刪掉和加上的行，太長的行截在 80 字。主 agent 檔要重寫時也列出來。限制：行的比對是集合比對，只換順序或重複的行不會顯示。
 - 審查（Standards、Spec 兩軸）：沒有硬性違規也沒有缺漏。採用：拆 `written` 的邏輯合成 `splitRecord`、`sha256` 從 `team.ts` 匯出給測試用、手改判斷的結果給型別名稱 `HandEdit`、README 對 fixtures 的說法改成實際留下的內容（`prompt_snapshot` 要留，8.9 那份的「# 專案規則」就在裡面）。沒採用：`team.ts` 拆檔，這次加的不到 120 行，等下次有別的理由要改再拆；`lineDiff` 的順序問題，專家檔的範本改動都是增刪行。
 - `npm run verify`：TS 145 項、Python 31 項全過。
+
+2026-12-18：主要那一項完成，分派規則已安裝。
+
+- 規則：`global/CLAUDE.md` 新增「等專家交回」一節，兩條。要用到專家的結果時帶 `run_in_background: false` 同步等它交回，平行派出的幾位也一樣；手上有別的獨立工作，或使用者說不用等，才派到背景。初稿多寫了一句「專家交回後不要自己再查一遍」，超出這張票的範圍，也會讓主 agent 比較少抓到專家的錯，而 e2e 量不到這種情況，所以拿掉了。帶著那句跑出來的資料全部作廢。
+- 量法：`e2e.ts --dispatch-diff`。兩組都是現在的系統，B 組多用 `--append-system-prompt` 帶上 repo 版比已安裝版多出的那幾行。報表加了主 agent 每次的呼叫數，和派到背景的專家數（讀專家 meta 的 `requestShape`）。
+- 結果（11 個情境各 2 次，research、review 各 8 次，A、B 各 36 次）：
+
+| | A（已安裝的規則） | B（加上新規則） |
+| --- | --- | --- |
+| 檢查 | 172/172 | 172/172 |
+| 派到背景的專家 | 11/36 | 0/36 |
+| 主 agent 每次的呼叫數 | 3.1 | 2.8 |
+| 每次的總呼叫數 | 8 | 7.5 |
+| 每次的秒數 | 43.6 | 41.8 |
+| 計費 input 合計 | 1,465,372 | 1,420,351（−3%） |
+
+- 判定修正：第一次出表時 review 的 B 組是 22/24。兩次失敗的 reviewer 其實都點出了 `listUsers` 違反 fetch 規則，只是寫在「## api/users.ts（listUsers）」小標題底下，距離超過判定看的 3 行。判定改成 `flagsRuleBreak`：提到函式的那一行和後兩行，或標題提到函式的那一整段。兩份真實報告放進 `test/fixtures/review-fetch-flag-under-heading-*.md` 當測試。用新判定重判全部 16 次 review，A 組 8 次結果不變，B 組只有這兩次改判通過。
+- 安裝：`install-dispatch.ts` 換掉 `~/.claude/CLAUDE.md` 標記之間那段，備份在 `~/.claude/backups/CLAUDE.md.before-install-dispatch-2026-12-17T20-15-37-282Z`；`install-status` 11 項都是 ok。
+- 待補：新規則量測時放在系統提示，裝好後位置不同。用裝好的版本跑 research、review 各 3 次、parallel、deep 各 1 次確認，結果出來後補記在這裡再結案。

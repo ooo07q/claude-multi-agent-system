@@ -20,15 +20,17 @@ export function sessionDir(session: string): string | undefined {
   }
 }
 
-export function expertTranscripts(dir: string): { agentType: string; jsonl: string }[] {
+/** Each expert's type, transcript, and whether the main agent ran it in the background (meta requestShape). */
+export function expertTranscripts(dir: string): { agentType: string; jsonl: string; background?: boolean }[] {
   const subagents = join(dir, "subagents");
   if (!existsSync(subagents)) return [];
   return readdirSync(subagents)
     .filter((f) => f.endsWith(".jsonl"))
     .map((f) => {
       const meta = join(subagents, f.replace(/\.jsonl$/, ".meta.json"));
-      const agentType = existsSync(meta) ? String(JSON.parse(readFileSync(meta, "utf8")).agentType) : "?";
-      return { agentType, jsonl: readFileSync(join(subagents, f), "utf8") };
+      const info = existsSync(meta) ? (JSON.parse(readFileSync(meta, "utf8")) as { agentType?: string; requestShape?: string }) : {};
+      const background = info.requestShape === undefined ? undefined : info.requestShape === "background";
+      return { agentType: String(info.agentType ?? "?"), jsonl: readFileSync(join(subagents, f), "utf8"), background };
     });
 }
 

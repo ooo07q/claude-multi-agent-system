@@ -40,3 +40,24 @@ export function installDispatchBlock(existing: string | undefined, source: strin
   const after = lines.slice(end[0]! + 1).join("\n");
   return `${before ? `${before}\n` : ""}${block}${after}`;
 }
+
+/** The non-blank lines between the one start and one end marker. */
+function blockLines(text: string, where: string): string[] {
+  const lines = text.split("\n");
+  const { start, end } = markers(lines);
+  if (start.length !== 1 || end.length !== 1 || start[0]! > end[0]!) throw new Error(`${where} has no team-dispatch block (one start marker, then one end marker)`);
+  return lines.slice(start[0]! + 1, end[0]).filter((l) => l.trim());
+}
+
+/**
+ * What the repo block (global/CLAUDE.md) adds over the block installed in ~/.claude/CLAUDE.md,
+ * as the text e2e --dispatch-diff appends for group B, so a new rule is measured before it is
+ * installed. A removed line cannot be simulated by adding text, so that throws.
+ */
+export function addedDispatchLines(installed: string, source: string): string {
+  const old = blockLines(installed, "~/.claude/CLAUDE.md");
+  const next = blockLines(source, "global/CLAUDE.md");
+  const removed = old.filter((l) => !next.includes(l));
+  if (removed.length) throw new Error(`global/CLAUDE.md removes installed lines, which group B cannot simulate: ${removed.join(" / ")}`);
+  return next.filter((l) => !old.includes(l)).join("\n");
+}

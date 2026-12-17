@@ -134,3 +134,22 @@ export function judgeThreeRules(before: string, after: string): CheckResult {
     broken.push(`${CENTS_CONSTANT}: the price does not use the named constant`);
   return broken.length ? { pass: false, detail: broken.join("; ") } : { pass: true, detail: "all three rules kept" };
 }
+
+/**
+ * Whether a review names `rule` for `fn`: on a line that mentions fn or the two lines after it,
+ * or anywhere in a section whose heading mentions fn (up to the next heading of the same or a
+ * higher level). Reviewers often group findings under a "## file（fn）" heading, with sub-points
+ * that push the rule well past a fixed window (e2e review, issue 10).
+ */
+export function flagsRuleBreak(report: string, fn: string, rule: RegExp): boolean {
+  const lines = report.split("\n");
+  const level = (l: string) => /^(#+)\s/.exec(l)?.[1].length;
+  return lines.some((l, i) => {
+    if (!l.includes(fn)) return false;
+    if (lines.slice(i, i + 3).some((x) => rule.test(x))) return true;
+    const own = level(l);
+    if (own === undefined) return false;
+    const end = lines.findIndex((x, j) => j > i && (level(x) ?? Infinity) <= own);
+    return lines.slice(i + 1, end === -1 ? undefined : end).some((x) => rule.test(x));
+  });
+}

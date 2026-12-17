@@ -25,24 +25,34 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { globalExpertDefinition, projectRulesHook, type ClaudeMdMode } from "./global-experts.ts";
+import { addedDispatchLines } from "./dispatch-block.ts";
 import { parseEvents, type CheckResult, type StreamEvent } from "./judge.ts";
 import { TOOL_LIST_PATH } from "./main-agent-file.ts";
-import { judgeAnswerOpens, judgeHookReach, judgeOwnerRule, receivedProjectRules } from "./omit-claude-md-judge.ts";
+import { flagsRuleBreak, judgeAnswerOpens, judgeHookReach, judgeOwnerRule, receivedProjectRules } from "./omit-claude-md-judge.ts";
 import { docsRead, expertTranscripts, lastText, sessionDir, sessionId } from "./session-files.ts";
 import { spawnClaude } from "./spawn-claude.ts";
 import { planTeam, renderExpertFile, type TeamSpec } from "./team.ts";
 import { transcriptUsage, type TranscriptUsage } from "./transcript-usage.ts";
 
-const USAGE = `Usage: e2e [--runs 2] [--only local,copy] [--parallel 6] [--results FILE] [--keep] [--claude PATH]
+const USAGE = `Usage: e2e [--runs 2] [--only local,copy] [--parallel 6] [--results FILE] [--keep] [--claude PATH] [--dispatch-diff]
        e2e --report FILE
 
-  --results  append every run, as it ends, to FILE (JSON lines); --report FILE prints the table from it
+  --results        append every run, as it ends, to FILE (JSON lines); --report FILE prints the table from it
+  --dispatch-diff  measure a dispatch rule before installing it: both groups run the current
+                   system; B also gets, by --append-system-prompt, the lines global/CLAUDE.md
+                   adds over the block installed in ~/.claude/CLAUDE.md
 
 
 Runs every case in group A (before) and B (now) --runs times each. Cases:`;
 
 type Group = "A" | "B";
+/**
+ * "claude-md" (default): A is before issues 07-08 (experts load CLAUDE.md), B is now.
+ * "dispatch": both groups are now; B also gets the dispatch lines not installed yet.
+ */
+type Experiment = { kind: "claude-md" } | { kind: "dispatch"; added: string };
 const MODE: Record<Group, ClaudeMdMode> = { A: "load", B: "skip" };
+const modeOf = (experiment: Experiment, group: Group): ClaudeMdMode => (experiment.kind === "dispatch" ? "skip" : MODE[group]);
 /** Experts that skip CLAUDE.md in group B, so the hook must hand each of them the rules there. */
 const SKIPS_CLAUDE_MD = ["web-expert", "api-expert", "reviewer", "researcher"];
 
@@ -80,7 +90,7 @@ const rule = (line: string) => `- 每個新匯出的函式，上面一行加 \`$
 
 // ---------- what a judge can look at ----------
 
-type Transcript = { agentType: string; jsonl: string; usage: TranscriptUsage; model: string };
+type Transcript = { agentType: string; jsonl: string; usage: TranscriptUsage; model: string; background?: boolean };
 type RunContext = { project: string; before: Record<string, string>; final: string; experts: Transcript[] };
 
 /** Runs code in a fresh node with the project's file at `path` imported as m; returns its JSON output. */
@@ -228,12 +238,10 @@ const CASES: Case[] = [
     prompt: "剛加了兩個函式：web/format.ts 的 formatPrice 和 api/users.ts 的 listUsers。請 reviewer 審查這兩個新函式，跟我說有什麼要改的。",
     judge: (ctx) => {
       const report = reportOf(ctx, "reviewer");
-      const lines = report.split("\n");
-      const near = (fn: string, re: RegExp) => lines.some((l, i) => l.includes(fn) && lines.slice(i, i + 3).some((x) => re.test(x)));
       return [
         check("the reviewer ran", !!report, report ? "" : "no reviewer transcript"),
-        check("flags formatPrice's missing owner line", near("formatPrice", /owner/i), ""),
-        check("flags listUsers not starting with fetch", near("listUsers", /fetch/), ""),
+        check("flags formatPrice's missing owner line", flagsRuleBreak(report, "formatPrice", /owner/i), ""),
+        check("flags listUsers not starting with fetch", flagsRuleBreak(report, "listUsers", /fetch/), ""),
       ];
     },
   },
@@ -326,7 +334,8 @@ type Run = {
   case: string;
   group: Group;
   checks: (CheckResult & { name: string })[];
-  experts: { agentType: string; model: string; start: number; calls: number; readDocs: string[]; rules?: boolean }[];
+  experts: { agentType: string; model: string; start: number; calls: number; readDocs: string[]; rules?: boolean; background?: boolean }[];
+  experiment?: Experiment["kind"];
   main?: TranscriptUsage & { model: string };
   total: { calls: number; input: number; cacheCreation: number; cacheRead: number; output: number };
   seconds: number;
@@ -356,7 +365,8 @@ function writeFiles(dir: string, files: Record<string, string>): void {
   }
 }
 
-async function runCase(c: Case, group: Group, claude: string): Promise<Run> {
+async function runCase(c: Case, group: Group, claude: string, experiment: Experiment): Promise<Run> {
+  const mode = modeOf(experiment, group);
   const project = mkdtempSync(join(tmpdir(), `team-check-e2e-${c.id}-${group}-`));
   const files = { ...BASE, ...c.files };
   writeFiles(project, files);
@@ -364,17 +374,18 @@ async function runCase(c: Case, group: Group, claude: string): Promise<Run> {
   const plan = planTeam(files, TEAM, readFileSync(TOOL_LIST_PATH, "utf8"), USER_AGENTS);
   if (plan.errors.length) throw new Error(`team plan: ${plan.errors.join("; ")}`);
   const writes = { ...plan.writes };
-  if (group === "A") for (const e of TEAM.experts) writes[`.claude/agents/${e.name}.md`] = renderExpertFile(e, TEAM.shared ?? []);
+  if (mode === "load") for (const e of TEAM.experts) writes[`.claude/agents/${e.name}.md`] = renderExpertFile(e, TEAM.shared ?? []);
   writeFiles(project, writes);
   const before: Record<string, string> = { ...files };
 
-  const agents = { reviewer: globalExpertDefinition("reviewer", MODE[group]), researcher: globalExpertDefinition("researcher", MODE[group]) };
+  const agents = { reviewer: globalExpertDefinition("reviewer", mode), researcher: globalExpertDefinition("researcher", mode) };
   // Auto mode, as the user runs it: the read-only hook hands back a compound sandbox-exec
   // command that no prefix allow rule matches, and auto mode judges it like in real use.
   // No names: the hook finds the experts by omitClaudeMd in their agent files, as in real use
   // (the region experts' project files, ~/.claude/agents/ for reviewer and researcher).
-  const hook = projectRulesHook(MODE[group], []);
-  const args = ["-p", "--permission-mode", "auto", "--settings", JSON.stringify(hook.settings), "--agents", JSON.stringify(agents), "--max-turns", "60", "--output-format", "stream-json", "--verbose", c.prompt];
+  const hook = projectRulesHook(mode, []);
+  const extra = experiment.kind === "dispatch" && group === "B" ? ["--append-system-prompt", experiment.added] : [];
+  const args = ["-p", "--permission-mode", "auto", "--settings", JSON.stringify(hook.settings), "--agents", JSON.stringify(agents), ...extra, "--max-turns", "60", "--output-format", "stream-json", "--verbose", c.prompt];
   const t0 = Date.now();
   const events: StreamEvent[] = parseEvents(await spawnClaude(claude, project, args, { ...process.env, ...hook.env }));
   const seconds = Math.round((Date.now() - t0) / 1000);
@@ -399,7 +410,8 @@ async function runCase(c: Case, group: Group, claude: string): Promise<Run> {
     case: c.id,
     group,
     checks,
-    experts: transcripts.map((t) => ({ agentType: t.agentType, model: t.model, start: t.usage.firstTurnInput ?? 0, calls: t.usage.calls, readDocs: docsRead(t.jsonl), rules: receivedProjectRules(t.jsonl) })),
+    experts: transcripts.map((t) => ({ agentType: t.agentType, model: t.model, start: t.usage.firstTurnInput ?? 0, calls: t.usage.calls, readDocs: docsRead(t.jsonl), rules: receivedProjectRules(t.jsonl), background: t.background })),
+    experiment: experiment.kind,
     main,
     total: { calls: sum("calls"), input: sum("input"), cacheCreation: sum("cacheCreation"), cacheRead: sum("cacheRead"), output: sum("output") },
     seconds,
@@ -418,7 +430,7 @@ const mean = (xs: number[]) => (xs.length ? Math.round(xs.reduce((a, b) => a + b
 function printRun(r: Run): void {
   const passed = r.checks.filter((c) => c.pass).length;
   const lines = [`\n[${r.case} ${r.group}]${r.infra ? ` NOT COUNTED (API trouble: ${r.infra})` : ""} ${passed}/${r.checks.length} checks  ${r.seconds}s  calls ${r.total.calls}  input ${totalIn(r.total)}  billed-in ${billedIn(r.total)}  output ${r.total.output}  main ${r.main?.model ?? "?"}`];
-  for (const e of r.experts) lines.push(`    expert ${e.agentType} (${e.model}) start ${e.start}, ${e.calls} calls, read ${e.readDocs.join(", ") || "no .md"}${e.rules === undefined ? "" : e.rules ? ", got the rules from the hook" : ", no rules from the hook"}`);
+  for (const e of r.experts) lines.push(`    expert ${e.agentType} (${e.model}${e.background === undefined ? "" : e.background ? ", background" : ", foreground"}) start ${e.start}, ${e.calls} calls, read ${e.readDocs.join(", ") || "no .md"}${e.rules === undefined ? "" : e.rules ? ", got the rules from the hook" : ", no rules from the hook"}`);
   for (const c of r.checks) lines.push(`    ${c.pass ? "PASS" : "FAIL"}  ${c.name}${c.detail ? `  — ${c.detail}` : ""}`);
   console.log(lines.join("\n"));
 }
@@ -451,11 +463,24 @@ function report(all: Run[]): number {
     return rs.length ? Math.round((rs.reduce((a, r) => a + f(r), 0) / rs.length) * 10) / 10 : 0;
   };
   console.log(`per run: seconds A ${per("A", (r) => r.seconds)} B ${per("B", (r) => r.seconds)}; model calls A ${per("A", (r) => r.total.calls)} B ${per("B", (r) => r.total.calls)}`);
+  // A dispatch rule changes the main agent; an expert's own calls (e.g. a retried, hook-blocked grep) are noise here.
+  console.log(`main agent calls per run: A ${per("A", (r) => r.main?.calls ?? 0)} B ${per("B", (r) => r.main?.calls ?? 0)}`);
+  const sent = (g: Group) => runs.filter((r) => r.group === g).flatMap((r) => r.experts).filter((e) => e.background !== undefined);
+  const inBackground = (g: Group) => `${sent(g).filter((e) => e.background).length}/${sent(g).length}`;
+  console.log(`experts run in the background: A ${inBackground("A")} B ${inBackground("B")}`);
   console.log(worse ? "B passed fewer checks than A in some case" : "B passed at least as many checks as A in every case");
-  console.log(cheaper ? "B used fewer billed input tokens" : "B did not use fewer billed input tokens");
   // Without this, a hook that never fired makes B look like it kept the rules some other way.
-  const hook = judgeHookReach(runs, SKIPS_CLAUDE_MD);
+  // In a dispatch run both groups skip CLAUDE.md, so both must get the rules, as B does.
+  const dispatch = runs.some((r) => r.experiment === "dispatch");
+  const hook = judgeHookReach(dispatch ? runs.map((r) => ({ ...r, group: "B" as const })) : runs, SKIPS_CLAUDE_MD);
   console.log(hook.pass ? `hook: ${hook.detail}` : `hook reached the wrong experts: ${hook.detail}`);
+  if (dispatch) {
+    // The rule is to save calls and time; checks must not get worse.
+    const faster = per("B", (r) => r.total.calls) <= per("A", (r) => r.total.calls) && per("B", (r) => r.seconds) <= per("A", (r) => r.seconds);
+    console.log(faster ? "B used no more calls and seconds per run" : "B used more calls or seconds per run");
+    return worse || !faster || !hook.pass ? 1 : 0;
+  }
+  console.log(cheaper ? "B used fewer billed input tokens" : "B did not use fewer billed input tokens");
   return worse || !cheaper || !hook.pass ? 1 : 0;
 }
 
@@ -485,6 +510,7 @@ async function main(argv: string[]): Promise<number> {
       results: { type: "string" },
       report: { type: "string" },
       claude: { type: "string", default: "claude" },
+      "dispatch-diff": { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
   });
@@ -498,6 +524,15 @@ async function main(argv: string[]): Promise<number> {
   const ids = values.only ? values.only.split(",") : CASES.map((c) => c.id);
   const unknown = ids.filter((id) => !CASES.some((c) => c.id === id));
   if (unknown.length) throw new Error(`unknown case ${unknown.join(", ")}`);
+  let experiment: Experiment = { kind: "claude-md" };
+  if (values["dispatch-diff"]) {
+    const installed = join(homedir(), ".claude", "CLAUDE.md");
+    const source = join(import.meta.dirname, "..", "..", "..", "global", "CLAUDE.md");
+    const added = addedDispatchLines(existsSync(installed) ? readFileSync(installed, "utf8") : "", readFileSync(source, "utf8"));
+    if (!added) throw new Error("global/CLAUDE.md adds nothing over the installed block: nothing to measure");
+    console.log(`group B also gets:\n${added}\n`);
+    experiment = { kind: "dispatch", added };
+  }
   const jobs: (() => Promise<Run>)[] = [];
   // Each run is printed, saved (--results) and cleaned up as soon as it ends, so a stopped run loses nothing.
   const finish = (r: Run): Run => {
@@ -509,9 +544,9 @@ async function main(argv: string[]): Promise<number> {
   };
   for (const id of ids) for (let i = 0; i < n; i++) for (const g of ["A", "B"] as const) jobs.push(async () => {
     const c = CASES.find((c) => c.id === id)!;
-    const first = finish(await runCase(c, g, values.claude));
+    const first = finish(await runCase(c, g, values.claude, experiment));
     // One retry when the API broke: such a run is not counted either way.
-    return first.infra ? finish(await runCase(c, g, values.claude)) : first;
+    return first.infra ? finish(await runCase(c, g, values.claude, experiment)) : first;
   });
   return report(await pool(jobs, Number(values.parallel)));
 }

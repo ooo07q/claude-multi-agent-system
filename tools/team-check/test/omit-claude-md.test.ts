@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { judgeAnswerOpens, judgeBrief, judgeOwnerRule, judgeReviewFlags, judgeReviewKnowsRule, judgeThreeRules, receivedProjectRules, judgeHookReach } from "../src/omit-claude-md-judge.ts";
+import { judgeAnswerOpens, judgeBrief, judgeOwnerRule, judgeReviewFlags, judgeReviewKnowsRule, judgeThreeRules, receivedProjectRules, judgeHookReach, flagsRuleBreak } from "../src/omit-claude-md-judge.ts";
 import { docsRead, lastText } from "../src/session-files.ts";
 
 const HOOK_SCRIPT = join(import.meta.dirname, "..", "..", "..", "global", "hooks", "project_rules.py");
@@ -234,4 +234,25 @@ test("e2e: results saved before the hook was recorded are not judged", () => {
   const r = judgeHookReach([{ case: "deep", group: "B", experts: [{ agentType: "web-expert" }] }], SKIPPING);
   assert.equal(r.pass, true);
   assert.match(r.detail, /not recorded/);
+});
+
+// e2e review case, issue 10: both reviewers named the fetch rule for listUsers, but under a
+// "## api/users.ts（listUsers）" heading, more than 3 lines below it, so a 3-line window missed it.
+test("a rule break flagged in the section headed by the function counts, however far below the heading", () => {
+  for (const name of ["review-fetch-flag-under-heading-1.md", "review-fetch-flag-under-heading-2.md"]) {
+    const report = fixture(name);
+    assert.equal(flagsRuleBreak(report, "listUsers", /fetch/), true, name);
+    assert.equal(flagsRuleBreak(report, "formatPrice", /owner/i), true, name);
+  }
+});
+
+test("a rule word in another function's section does not count for this one", () => {
+  const report = "## formatPrice\n1. 缺 `// owner: web`。\n\n## listUsers\n1. 沒有測試。\n2. 淺拷貝。\n";
+  assert.equal(flagsRuleBreak(report, "listUsers", /owner/), false);
+  assert.equal(flagsRuleBreak(report, "formatPrice", /owner/), true);
+});
+
+test("without headings, the rule must be named on the function's line or the next two", () => {
+  assert.equal(flagsRuleBreak("1. listUsers 名稱不對：\n   api/ 要用 fetch 開頭。", "listUsers", /fetch/), true);
+  assert.equal(flagsRuleBreak("1. listUsers 沒有測試。\n2. a\n3. b\n4. 名稱要用 fetch 開頭。", "listUsers", /fetch/), false);
 });
