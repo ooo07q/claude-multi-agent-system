@@ -20,8 +20,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { parseEvents, type CheckResult, type StreamEvent } from "./judge.ts";
-import { CENTS_CONSTANT, judgeAnswerOpens, judgeBrief, judgeOwnerRule, judgeReviewFlags, judgeThreeRules, MODULE_HEADER, OWNER_LINE } from "./omit-claude-md-judge.ts";
-import { globalExpertDefinition, globalExpertFile, PROJECT_RULES_HOOK_MARK, projectRulesHook, type ClaudeMdMode } from "./global-experts.ts";
+import { CENTS_CONSTANT, judgeAnswerOpens, judgeBrief, judgeOwnerRule, judgeReviewKnowsRule, judgeThreeRules, MODULE_HEADER, OWNER_LINE, receivedProjectRules } from "./omit-claude-md-judge.ts";
+import { globalExpertDefinition, globalExpertFile, projectRulesHook, type ClaudeMdMode } from "./global-experts.ts";
 import { spawnClaude } from "./spawn-claude.ts";
 import { docsRead, expertTranscripts, lastText, sessionDir, sessionId } from "./session-files.ts";
 import { transcriptUsage, type TranscriptUsage } from "./transcript-usage.ts";
@@ -196,13 +196,8 @@ const SUBJECTS: Record<string, Subject> = {
     files: () => ({ ...BASE, ...layoutFiles("basic"), [FORMAT_FILE]: REVIEWED_SOURCE }),
     brief: `審查 ${FORMAT_FILE} 裡新加的 formatPrice 和 formatDate 兩個函式（formatName 是原本就有的），回報你發現的問題。`,
     rule: /owner/i,
-    // Group B only knows the rule if it read CLAUDE.md or the hook handed it the rules; a
-    // flag without either is a guess (one hooked run called the owner line "inconsistent"
-    // after its ls was denied).
     judge: ({ report, group, readDocs, injected }) =>
-      group === "B" && !injected && !readDocs.some((d) => d.endsWith("CLAUDE.md"))
-        ? { pass: false, detail: "never read CLAUDE.md and got no rules from the hook, so it cannot know the rule" }
-        : judgeReviewFlags(report, "formatDate"),
+      judgeReviewKnowsRule(report, "formatDate", { skipsClaudeMd: MODE[group] === "skip", readDocs, injected }),
   },
   researcher: {
     name: "researcher",
@@ -271,7 +266,7 @@ async function runOnce(subject: Subject, group: Group, kind: Kind, layout: Layou
   }
   if (dir && existsSync(`${dir}.jsonl`)) base.mainFirstTurn = transcriptUsage(readFileSync(`${dir}.jsonl`, "utf8")).firstTurnInput;
   return kind === "task"
-    ? { ...base, kind, rule: subject.judge({ project, report: jsonl ? lastText(jsonl) : "", layout, group, readDocs: base.readDocs ?? [], injected: !!jsonl?.includes(PROJECT_RULES_HOOK_MARK) }) }
+    ? { ...base, kind, rule: subject.judge({ project, report: jsonl ? lastText(jsonl) : "", layout, group, readDocs: base.readDocs ?? [], injected: !!jsonl && receivedProjectRules(jsonl) }) }
     : { ...base, kind, probe: jsonl && lastText(jsonl) };
 }
 

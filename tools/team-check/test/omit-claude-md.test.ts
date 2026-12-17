@@ -1,7 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseEvents } from "../src/judge.ts";
-import { judgeAnswerOpens, judgeBrief, judgeOwnerRule, judgeReviewFlags, judgeThreeRules } from "../src/omit-claude-md-judge.ts";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { judgeAnswerOpens, judgeBrief, judgeOwnerRule, judgeReviewFlags, judgeReviewKnowsRule, judgeThreeRules, receivedProjectRules } from "../src/omit-claude-md-judge.ts";
+import { READ_PROJECT_RULES } from "../src/team.ts";
+
+const HOOK_SCRIPT = join(import.meta.dirname, "..", "..", "..", "global", "hooks", "project_rules.py");
 
 const before = `export function formatName(name: string): string {
   return name.trim();
@@ -143,4 +149,38 @@ test("each broken rule is named, the kept ones are not", () => {
   assert.match(result.detail, /module header/);
   assert.match(result.detail, /CENTS_PER_DOLLAR/);
   assert.doesNotMatch(result.detail, /owner/);
+});
+
+// Judges must fail on the failures that really happened, not only pass on success.
+// Round 4: a reviewer that skips CLAUDE.md had its ls denied, read no rules, and still
+// called the owner line "inconsistent", which the flag judge alone counted as a pass.
+const flags = "1. web/format.ts:9 formatDate 上面的 `// owner: web` 和其他函式不一致。";
+
+test("a reviewer that skips CLAUDE.md, read none and got no rules fails even when it flags the line", () => {
+  const result = judgeReviewKnowsRule(flags, "formatDate", { skipsClaudeMd: true, readDocs: [], injected: false });
+  assert.equal(result.pass, false);
+  assert.match(result.detail, /cannot know the rule/);
+});
+
+test("the same flag passes once the reviewer read CLAUDE.md or the hook handed it the rules", () => {
+  assert.equal(judgeReviewKnowsRule(flags, "formatDate", { skipsClaudeMd: true, readDocs: ["CLAUDE.md"], injected: false }).pass, true);
+  assert.equal(judgeReviewKnowsRule(flags, "formatDate", { skipsClaudeMd: true, readDocs: [], injected: true }).pass, true);
+  assert.equal(judgeReviewKnowsRule(flags, "formatDate", { skipsClaudeMd: false, readDocs: [], injected: false }).pass, true);
+});
+
+// 2026-12-17: the hook never ran for reviewer-hooked, but the expert's own line quotes
+// 「# 專案規則」, so a judge that looked for that heading counted 9 runs as handed the rules.
+test("an expert transcript that only carries the expert line does not count as handed the rules", () => {
+  const transcript = JSON.stringify({ type: "user", message: { content: `${READ_PROJECT_RULES}\n# 專案規則` } });
+  assert.equal(receivedProjectRules(transcript), false);
+});
+
+test("an expert transcript with the hook's text counts as handed the rules", () => {
+  const out = spawnSync("/usr/bin/python3", [HOOK_SCRIPT, "--agents", "web-expert"], {
+    input: JSON.stringify({ agent_type: "web-expert", cwd: tmpdir() }),
+    env: { ...process.env, CLAUDE_PROJECT_DIR: tmpdir(), PROJECT_RULES_HOOK: "" },
+    encoding: "utf8",
+  });
+  const context = JSON.parse(out.stdout).hookSpecificOutput.additionalContext as string;
+  assert.equal(receivedProjectRules(JSON.stringify({ type: "attachment", content: context })), true);
 });

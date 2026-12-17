@@ -369,7 +369,9 @@ async function runCase(c: Case, group: Group, claude: string): Promise<Run> {
   const agents = { reviewer: globalExpertDefinition("reviewer", MODE[group]), researcher: globalExpertDefinition("researcher", MODE[group]) };
   // Auto mode, as the user runs it: the read-only hook hands back a compound sandbox-exec
   // command that no prefix allow rule matches, and auto mode judges it like in real use.
-  const hook = projectRulesHook(MODE[group], [...TEAM.experts.map((e) => e.name), "reviewer", "researcher"]);
+  // No names: the hook finds the experts by omitClaudeMd in their agent files, as in real use
+  // (the region experts' project files, ~/.claude/agents/ for reviewer and researcher).
+  const hook = projectRulesHook(MODE[group], []);
   const args = ["-p", "--permission-mode", "auto", "--settings", JSON.stringify(hook.settings), "--agents", JSON.stringify(agents), "--max-turns", "60", "--output-format", "stream-json", "--verbose", c.prompt];
   const t0 = Date.now();
   const events: StreamEvent[] = parseEvents(await spawnClaude(claude, project, args, { ...process.env, ...hook.env }));

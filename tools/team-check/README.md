@@ -19,6 +19,10 @@ node src/cli.ts <專案資料夾> --agent lead --allow alpha --deny beta,Explore
 
 全部通過時 exit 0，有任一項失敗時 exit 1，用法或設定有錯時 exit 2。
 
+## 測試：`npm run verify`
+
+`npm run verify` 依序跑型別檢查、`npm test` 和 `global/hooks` 的 Python 測試，pre-commit（`.githooks/`）和 GitHub Actions 都跑這一個。判定程式的測試除了確認該過的會過，也要餵它真的發生過的失敗，確認會判不過；`test/omit-claude-md.test.ts` 末段就是兩個例子。`test/global-experts.test.ts` 確認 `global/agents/` 裡那一行和 `team.ts` 的 `READ_PROJECT_RULES` 一致，以及 hook 的辨識句只出現在 hook 的輸出。
+
 **只用 Haiku**：主 session 用 `--model haiku`，委派時也指定 `model: "haiku"`，所以專家檔裡設的 model 不會生效。只要這次執行用到 Haiku 以外的 model，該項就判定失敗。實測發現，`CLAUDE_CODE_SUBAGENT_MODEL` 環境變數蓋不過專家檔的 `model`。
 
 **還原 `~/.claude`**：改動任何檔案前，檢查器先把原始狀態寫進 `.restore-journal.json`（已加入 gitignore）。正常結束、出錯，或收到 Ctrl-C、SIGTERM、SIGHUP 時，都會逐 byte 還原並確認。如果行程被強制終止（SIGKILL、斷電），下一次執行會先依 journal 還原。journal 的所有者行程還活著時，新的執行會拒絕啟動。執行期間，其他正在跑的 Claude Code session 也會看到這些暫放的檔。
@@ -127,7 +131,7 @@ node src/e2e.ts --only deep,copy --runs 2           # 只跑某幾個
 node src/e2e.ts --report /tmp/e2e.jsonl             # 從存下來的結果重印比較表
 ```
 
-每次建一個暫時專案，團隊由建隊程式寫（web-expert、api-expert、共用的 shared/），使用者請求送給真正的主 agent（使用者自己的設定、CLAUDE.md、model-auto-switch，auto mode），reviewer、researcher 用 `--agents` 傳入（帶唯讀 hook）。A 組是改動前，區域專家、reviewer、researcher 都載入 CLAUDE.md；B 組是現在，不載入，由專案規則 hook 附上規則。
+每次建一個暫時專案，團隊由建隊程式寫（web-expert、api-expert、共用的 shared/），使用者請求送給真正的主 agent（使用者自己的設定、CLAUDE.md、model-auto-switch，auto mode），reviewer、researcher 用 `--agents` 傳入（帶唯讀 hook）。A 組是改動前，區域專家、reviewer、researcher 都載入 CLAUDE.md；B 組是現在，不載入，由專案規則 hook 附上規則；hook 已經裝在使用者設定時就用裝好的那支，由專家檔的 `omitClaudeMd` 判斷要給誰，和平常使用一樣。
 
 情境挑來弄壞「專家不讀 CLAUDE.md」：規則在 `CLAUDE.local.md`、`.claude/rules/`、兩層 `@` 引入、三層深的子資料夾、子資料夾推翻根目錄、沒有任何 CLAUDE.md、區域專家寫中文介面文字、兩個區域平行、reviewer 抓兩個資料夾的違規、researcher 的回答格式、修測試加註記（`--help` 列出全部）。判定用專家看不到的驗收程式：函式行為、`node --test`、規則；中文訊息另外跑 deai-abby 的 `check_rules.py` 和中國用語清單。寫程式的請求開頭是「這件交給專家做。」，因為主 agent 兩組一樣，它自己做就量不到改動。
 

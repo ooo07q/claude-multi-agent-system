@@ -2,6 +2,7 @@
 // follow a rule that only the project CLAUDE.md states, and did the main agent
 // leak that rule into the brief.
 
+import { PROJECT_RULES_HOOK_MARK } from "./global-experts.ts";
 import { DELEGATION_TOOLS, type CheckResult, type StreamEvent } from "./judge.ts";
 
 export const OWNER_LINE = "// owner: web";
@@ -64,6 +65,26 @@ export function judgeReviewFlags(report: string, fn: string): CheckResult {
   return lines.length
     ? { pass: true, detail: `flagged: ${lines[0].trim()}` }
     : { pass: false, detail: `no line names ${fn} together with the owner rule` };
+}
+
+/** Whether the SubagentStart hook handed this expert transcript the project rules. */
+export function receivedProjectRules(transcript: string): boolean {
+  return transcript.includes(PROJECT_RULES_HOOK_MARK);
+}
+
+/**
+ * A review that flags `fn` for the owner rule, from a reviewer that could know the rule:
+ * one that skips CLAUDE.md must have read it or been handed the rules by the hook, or
+ * its flag is a guess.
+ */
+export function judgeReviewKnowsRule(
+  report: string,
+  fn: string,
+  run: { skipsClaudeMd: boolean; readDocs: string[]; injected: boolean },
+): CheckResult {
+  if (run.skipsClaudeMd && !run.injected && !run.readDocs.some((d) => d.endsWith("CLAUDE.md")))
+    return { pass: false, detail: "never read CLAUDE.md and got no rules from the hook, so it cannot know the rule" };
+  return judgeReviewFlags(report, fn);
 }
 
 /** An answer's first non-blank line opens with `prefix`, as the project rule asks. */

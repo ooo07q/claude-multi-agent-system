@@ -298,3 +298,18 @@ e2e 第 5 輪（各 3 次，B 用 `--settings` 帶 hook）：
 單一情境的秒數有正有負（`copy` +4、`review` −7、`rules-dir` −6）；同一組設定在不同輪之間就差到 8 秒（A 組 `none` 30–38 秒），在雜訊範圍內。
 
 沒裝 hook 時，專家照 `READ_PROJECT_RULES` 自己讀，完成度和 A 一樣，但每次多 1–4 秒（第 3、4 輪），所以要安裝 hook 才完全達到「token 降、完成度和效率不變」。
+
+### 8.10 第 6 輪：用裝好的 hook 跑，和平常使用一樣
+
+hook 用 `install-project-rules-hook` 裝進使用者設定後，B 組不再用 `--settings` 帶 hook、也不指名專家，由 hook 自己從專家檔的 `omitClaudeMd` 判斷要給誰。逐一查紀錄：B 組 36 位專家（web-expert 27、api-expert 3、reviewer 3、researcher 3）都收到規則，A 組 36 位都沒有。
+
+| | A（改動前） | B（現在） |
+| --- | --- | --- |
+| 完成度 | 116/117（`review` 有一次沒抓到違規） | 117/117 |
+| 計費 input | 2,099,650 | 1,510,637（−28%，11 個情境每個都降） |
+| 每次秒數 | 41.7 | 41.1 |
+| 每次 model 呼叫 | 8.3 | 8.3 |
+
+`review`、`research` 這輪 B 比 A 慢 3–5 秒，第 5 輪則是 B 快 5–7 秒，在同一組設定的輪間差距內。
+
+同一批改動也補了判定程式的測試：兩次誤判通過（第 8.6 節 reviewer 沒讀規則、第 8.9 節 hook 沒觸發）各有一條測試，把舊判定放回去時會轉紅。`npm run verify` 一次跑型別檢查、TS 和 Python 測試，接在 pre-commit 和 GitHub Actions 上。

@@ -19,14 +19,15 @@ export const PROJECT_RULES_HOOK_MARK = "由 SubagentStart hook 附上";
 
 /**
  * Settings and environment that hand `agents` (experts that skip CLAUDE.md) the project
- * rules at start (global/hooks/project_rules.py), for a session's --settings. The agents
- * are named in PROJECT_RULES_AGENTS: agents passed with --agents have no agent file the
- * hook could check. The "load" group runs with PROJECT_RULES_HOOK=off instead, so a
+ * rules at start (global/hooks/project_rules.py), for a session's --settings. Agents
+ * passed with --agents under a name with no agent file (reviewer-hooked) are named in
+ * PROJECT_RULES_AGENTS; with no names, the hook finds them by omitClaudeMd in their
+ * agent files, as in real use. The "load" group runs with PROJECT_RULES_HOOK=off instead, so a
  * globally installed copy stays out of it too.
  */
 export function projectRulesHook(mode: ClaudeMdMode, agents: string[]): { settings: Record<string, unknown>; env: Record<string, string> } {
   if (mode === "load") return { settings: {}, env: { PROJECT_RULES_HOOK: "off" } };
-  const env = { PROJECT_RULES_AGENTS: agents.join(",") };
+  const env: Record<string, string> = agents.length ? { PROJECT_RULES_AGENTS: agents.join(",") } : {};
   // Installed in the user settings already (install-project-rules-hook): it runs anyway.
   const user = join(homedir(), ".claude", "settings.json");
   if (existsSync(user) && hasProjectRulesHook(JSON.parse(readFileSync(user, "utf8")))) return { settings: {}, env };
