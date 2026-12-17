@@ -1,12 +1,12 @@
 # 分派評估案例
 
-真實專案上的分派題目。每題記下：專案和團隊、送給主 agent 的原文、預期、主 agent 的計畫、使用者的判定。規則改了以後，用同樣的原文再問一次，比對計畫有沒有變。
+這裡收真實專案上的分派題目。每題記錄專案與團隊、送給主 agent 的原文、預期結果、主 agent 的計畫，以及使用者的判定。規則改了之後，用同一份原文再問一次，比對計畫有沒有變。
 
-自動化的分派檢查在 `tools/team-check/src/dispatch.ts`（暫時專案、固定團隊）。這裡收的是它涵蓋不到的真實專案題目，判定由使用者做。
+自動化的分派檢查在 `tools/team-check/src/dispatch.ts`，它用的是暫時專案和固定團隊。這裡收的是它涵蓋不到的真實專案題目，判定由使用者做。
 
 ## Lumen 第一批（2026-12-15，issue 06）
 
-**專案**：`~/Documents/Lumen`。外層不是 git repo，程式碼在 `Lumen-App/`。使用者都在外層開 Claude Code，所以團隊建在外層的 `.claude/`。
+**專案**：`~/Documents/Lumen`。外層不是 git repo，程式碼在 `Lumen-App/`。使用者都在外層開 Claude Code，所以團隊建在外層的 `.claude/` 底下。
 
 **團隊**（用 `/build-team` 的流程建立，規格存在 Lumen 的 `.claude/team.json`）：
 
@@ -19,11 +19,11 @@
 | desktop-expert | 區域 | `src-tauri/`、`.github/workflows/` |
 | copy-expert | 能力型 | 全產品看得到的文字口吻：使用說明手冊、英日韓翻譯、`zh_terms.json`、`answer-zh-tw.md` |
 
-共用檔案（主 agent 改，或一次只交給一位）：`app.js`、`style.css`、`surface.css`、`index.html`、`kl.js`、`i18n*`、兩個檢查工具、`AGENTS.md`、`CLAUDE.md`、README、`CHANGELOG.md`、`docs/**`，以及 `qa/` 的共用框架。`kl.js` 原本歸 map-expert，查到十幾個畫面都用它，就改成共用。
+共用檔案（主 agent 改，或一次只交給一位）：`app.js`、`style.css`、`surface.css`、`index.html`、`kl.js`、`i18n*`、兩個檢查工具、`AGENTS.md`、`CLAUDE.md`、README、`CHANGELOG.md`、`docs/**`，以及 `qa/` 的共用框架。`kl.js` 原本歸 map-expert，但查過後發現十幾個畫面都用它，所以改為共用。
 
-**團隊檢查**：在團隊設定的暫存複本上跑 `cli.ts --agent main --allow <全隊> --tools`，17 項全過。沒跑「清單外的專家被擋」：那一項會暫時在全域 `~/.claude/agents/` 放探針檔，使用者正在 Lumen 開著的 session 會看到。
+**團隊檢查**：在團隊設定的暫存複本上執行 `cli.ts --agent main --allow <全隊> --tools`，17 項全部通過。沒有跑「清單外的專家會被擋」這一項，因為它要在全域 `~/.claude/agents/` 暫時放探針檔，正在 Lumen 開著的 session 會看到。
 
-**怎麼問的**：題目取自 Lumen 交接文件（`~/Downloads/lumen-handoff-2026-12-05.md`）「下一階段要做的三件事」。交接裡的舊路徑 `~/Lumen` 和「接著目前未提交的改版」已經不適用，所以改寫成下面的原文。每題在 `~/Documents/Lumen` 開一個全新的 `claude -p`，主 agent 用使用者設定的 `main`，model 是 Opus 5.5，Claude Code 2.1.332，router 照常開著。為了不影響使用者正在進行的工作，加了 `--no-session-persistence`、`--permission-mode plan`，並禁用 Edit、Write、NotebookEdit、Agent、Bash 和會往外送的工具。三題都沒有寫出任何檔案：第 1 題的主 agent 試著把計畫存到 `~/.claude/plans/`，被擋下了。
+**怎麼問的**：題目取自 Lumen 交接文件（`~/Downloads/lumen-handoff-2026-12-05.md`）的「下一階段要做的三件事」。交接文件裡的舊路徑 `~/Lumen` 和「接著目前未提交的改版」已經不適用，所以改寫成下面的原文。每題都在 `~/Documents/Lumen` 開一個全新的 `claude -p`：主 agent 用使用者設定的 `main`，model 是 Opus 5.5，Claude Code 2.1.332，router 照常開著。為了不影響使用者正在進行的工作，加了 `--no-session-persistence`、`--permission-mode plan`，並禁用 Edit、Write、NotebookEdit、Agent、Bash 和會往外送的工具。三題都沒有寫出任何檔案；第 1 題的主 agent 試著把計畫存到 `~/.claude/plans/`，被擋下了。
 
 每題的前置句：
 

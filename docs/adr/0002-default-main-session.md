@@ -1,6 +1,6 @@
 # 主 agent 用 prompt 留空的 agent 檔啟動
 
-2026-12-13 使用者決定（取代 2026-12-10 的「不用 `--agent`」）：
+2026-12-13 使用者決定，取代 2026-12-10 的「不用 `--agent`」：
 
 主 agent 用一份 agent 定義檔啟動，可以用 `--agent`，也可以用 `agent` 設定。這份檔案的 prompt 留空，只寫 `tools`，用 `Agent(...)` allowlist 硬性限制主 agent 能委派哪些專家。
 
