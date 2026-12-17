@@ -19,7 +19,11 @@
 - **CI 跑兩次**：`.github/workflows/verify.yml` 在 `push` 和 `pull_request` 都會觸發，開 PR 的分支會跑兩次；根目錄 `README.md` 寫的是「每次 push」。不修的理由：目前沒有 PR 流程，影響小。
 - **`MAIN_DELEGATES` 寫死**：`install-status.ts` 用 `global/README.md` 安裝指令裡的那份清單產生 `main.md` 來比對；使用者用別的 delegates 裝的 `main.md` 會被判成 stale。不修的理由：README 的安裝指令就是標準做法，`--help` 已說明。
 - **`Blocked by:` 格式**：09、10 寫的是 `**Blocked by:** 08（…）` 這種自由文字，不是 wayfinder 的 `Blocked by: NN, NN`。不修的理由：沿用 01–08 的寫法，wayfinder 格式只用在有 `map.md` 的工作。
-- **測試用的是重建的失敗，不是原始紀錄**：判定的負面測試（reviewer 沒讀規則卻標出違規、專家那一行有「# 專案規則」但沒有 hook 辨識句）用手寫的字串重現 08 的兩次誤判，不是當時的原始對話紀錄。不修的理由：字串照原始失敗的形狀寫，原始紀錄在暫存專案裡已經清掉。
-- **範圍外的改動**（Spec 審查列為 scope creep，判斷後保留）：根目錄 `README.md`（公開 repo 需要）；e2e 改用裝好的 hook、不再指名專家（08 的第 6 輪就是要量真實使用的情況）；`docs/research/token-cost.md` 8.10 節和 `global/README.md` 的 hook 說明（文件跟著實作更新）；`package.json` 的 `install-status` 指令。
-- **審查列出的臭味，當時判斷可以接受**：`omit-claude-md-judge.ts` 從實驗設定 `global-experts.ts` 匯入 `PROJECT_RULES_HOOK_MARK`；`judgeReviewKnowsRule` 的 `{ skipsClaudeMd, readDocs, injected }` 參數。
+
+## 待做（2026-12-18 加入）
+
+- **負面測試改用原始紀錄**：`test/omit-claude-md.test.ts` 重現 08 兩次誤判的測試用的是手寫字串。原始對話紀錄還在 `~/.claude/projects/`（omit-claude-md 實驗的紀錄約 350 份），從那兩次誤判的紀錄擷取片段放進 `test/fixtures/`，讓測試用真的失敗紀錄。
+- **hook 辨識句搬家**：`PROJECT_RULES_HOOK_MARK` 現在放在實驗設定 `global-experts.ts`，判定程式從那裡匯入；搬到 `project-rules-hook.ts`，和 hook 的其他設定放一起。
+- **建隊工具誤報「手改過」**（`tools/team-check/src/team.ts:213`）：判斷專家檔有沒有被手改，是拿上次的團隊設定用「現在的範本」重新產生再比對。範本一改（08 給區域專家加了 `omitClaudeMd`），所有用舊範本寫的區域專家都會被標成手改過。2026-12-18 在 Lumen 重跑 `/build-team` 時，5 位區域專家都被誤標，能力型的 copy-expert 沒有。要改成和「上次實際寫入的內容」比對，例如在 `.claude/team.json` 記下每個檔寫入時的內容或雜湊值。
+- **建隊提案沒顯示範本改動**：提案只比較團隊設定，範本改了也顯示「不變」，所以 Lumen 那次 note、desktop 被標「不變」，實際上會加上 `omitClaudeMd` 和「先讀專案規則」那一行。提案要列出每個檔實際會怎麼變，至少說明「範本更新」。
 
