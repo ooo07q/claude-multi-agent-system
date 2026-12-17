@@ -257,8 +257,19 @@ function renderTeam(spec: TeamSpec, project: ProjectFiles, toolList: string): Re
     [MAIN_AGENT_PATH]: renderMainAgentFile(toolList, teamMembers(spec)),
     [TEAM_BLOCK_PATH]: upsertTeamBlock(project[TEAM_BLOCK_PATH], renderTeamBlock(spec)),
   };
-  for (const expert of spec.experts) files[expertPath(expert.name)] = renderExpertFile(expert, shared);
+  for (const [name, file] of Object.entries(renderExpertFiles(spec))) files[expertPath(name)] = file;
   return files;
+}
+
+/**
+ * Expert files by name. Region experts write code and report to the main agent,
+ * so they skip CLAUDE.md (and the writing rules in it) and read the project rules
+ * themselves; capability experts may write user-facing text, so they keep it.
+ * Measured in docs/research/token-cost.md sections 4, 7 and 8.
+ */
+export function renderExpertFiles(spec: Pick<TeamSpec, "experts" | "shared">): Record<string, string> {
+  const shared = spec.shared ?? [];
+  return Object.fromEntries(spec.experts.map((e) => [e.name, renderExpertFile(e, shared, { omitClaudeMd: e.kind === "region" })]));
 }
 
 const EXPERT_DIFF_FIELDS = ["kind", "description", "files", "tests", "tools", "model", "skills"] as const;
@@ -351,11 +362,18 @@ const code = (items: string[]) => items.map((s) => `\`${s}\``).join("、");
  */
 /**
  * The line an expert that skips CLAUDE.md (omitClaudeMd) gets instead, so it still
- * follows the project rules. Tested in docs/research/token-cost.md sections 4 and 7;
- * build-team does not use it yet.
+ * follows the project rules. It names every place Claude Code loads rules from, since
+ * an expert reads only what it is told to (token-cost.md 8.7), and the Read tool: a
+ * read-only Bash hook can stop `cat` (8.6), and Read also attaches a subfolder's CLAUDE.md.
+ * The reads go out with the first code reads, so they cost no extra round (8.8). With the
+ * SubagentStart hook global/hooks/project_rules.py installed, the rules are already in the
+ * expert's context and it reads nothing (8.9).
  */
 export const READ_PROJECT_RULES =
-  "- 專案規則在專案的 `CLAUDE.md` 和 `.claude/CLAUDE.md`：開始前先讀這兩個檔（不存在就略過），要改某個資料夾的檔時也讀那個資料夾裡的 `CLAUDE.md`，照它做。";
+  "- 專案規則：開工時 context 裡應該有一段「# 專案規則」，是 hook 附上的 `CLAUDE.md`、`CLAUDE.local.md`、`.claude/CLAUDE.md`、`.claude/rules` 和子資料夾的 `CLAUDE.md`，照它做，不用再讀這些檔。" +
+  "沒有那段時，才在第一則訊息裡把這些讀取和你要讀的程式檔一起送出（不存在的檔就略過）：用 Read 讀專案根目錄的 `CLAUDE.md`、`CLAUDE.local.md`、`.claude/CLAUDE.md`，" +
+  "和你要處理的檔所在資料夾到專案根目錄之間每一層的 `CLAUDE.md`；用 Bash 執行 `ls .claude/rules`。" +
+  "`.claude/rules` 裡有檔，或上面這些檔用 `@路徑` 引入其他檔（路徑相對於寫這行的檔）時，下一步用 Read 讀它們。動手前照這些規則做。";
 
 export type ExpertFileOptions = { omitClaudeMd?: boolean };
 

@@ -3,9 +3,10 @@
 // tokens, when it skips CLAUDE.md (omitClaudeMd: true) and reads the project's
 // CLAUDE.md files itself instead? (issue 07)
 //
-// Group A: the expert file as it is (build-team's web-expert, or the global
-//          reviewer / researcher).
-// Group B: the same file with omitClaudeMd: true and READ_PROJECT_RULES.
+// Group A: the expert loads CLAUDE.md (build-team's web-expert with omitClaudeMd
+//          off, or the global reviewer / researcher before they skipped it).
+// Group B: the expert as it is now: omitClaudeMd: true and READ_PROJECT_RULES, with the
+//          SubagentStart hook global/hooks/project_rules.py handing it the project rules.
 //
 // Each run is a throwaway project whose CLAUDE.md holds one rule only a reader
 // of that file knows (web-expert, reviewer: an owner line above every new
@@ -14,15 +15,17 @@
 // brief mentions it anyway do not count. Tokens come from the expert's own
 // transcript (~/.claude/projects/*/<session>/subagents/agent-*.jsonl).
 
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { parseEvents, type CheckResult, type StreamEvent } from "./judge.ts";
-import { judgeAnswerOpens, judgeBrief, judgeOwnerRule, judgeReviewFlags, OWNER_LINE } from "./omit-claude-md-judge.ts";
+import { CENTS_CONSTANT, judgeAnswerOpens, judgeBrief, judgeOwnerRule, judgeReviewFlags, judgeThreeRules, MODULE_HEADER, OWNER_LINE } from "./omit-claude-md-judge.ts";
+import { globalExpertDefinition, globalExpertFile, PROJECT_RULES_HOOK_MARK, projectRulesHook, type ClaudeMdMode } from "./global-experts.ts";
 import { spawnClaude } from "./spawn-claude.ts";
+import { docsRead, expertTranscripts, lastText, sessionDir, sessionId } from "./session-files.ts";
 import { transcriptUsage, type TranscriptUsage } from "./transcript-usage.ts";
-import { READ_PROJECT_RULES, renderExpertFile, type ExpertSpec } from "./team.ts";
+import { renderExpertFile, type ExpertSpec } from "./team.ts";
 
 const USAGE = `Usage: omit-claude-md [--expert web-expert] [--layout basic] [--runs 3] [--model haiku] [--expert-model sonnet] [--keep] [--claude PATH]
 
@@ -32,11 +35,20 @@ const USAGE = `Usage: omit-claude-md [--expert web-expert] [--layout basic] [--r
                     researcher  answers a question; judged on how the answer opens
                   reviewer and researcher are the global files in global/agents/,
                   without their hooks (a project expert's hooks do not run under -p)
+  --with-hooks    reviewer and researcher only: pass the expert with its hook through
+                  --agents (as <name>-hooked), so the read-only hook runs as in real use
   --layout        where the project rule lives, web-expert only (default basic):
                     basic   a short CLAUDE.md
                     import  a file CLAUDE.md pulls in with @docs/coding-rules.md
                     subdir  web/CLAUDE.md; the root CLAUDE.md does not mention it
+                    local   CLAUDE.local.md (Claude Code loads it with CLAUDE.md)
+                    rules-dir  .claude/rules/web.md (Claude Code loads .claude/rules/*.md)
+                    rules-paths  .claude/rules/web.md for web/** and api.md (names start with
+                            fetch) for api/**: the web task must keep the first, not the second
                     long    the middle of a CLAUDE.md with about 40 other rules
+                    multi   three rules spread through that long CLAUDE.md: the owner
+                            line, "${MODULE_HEADER}" as the file's first line, and
+                            ${CENTS_CONSTANT} instead of a bare 100
 
   --runs          task runs per group (default 3); with --layout basic each group also gets one probe run
   --model         main session model (default haiku); it only passes the brief on
@@ -46,8 +58,6 @@ const USAGE = `Usage: omit-claude-md [--expert web-expert] [--layout basic] [--r
 Exit code: 0 group B followed the rule at least as often as A and started with
 fewer tokens, 1 it did not, 2 usage or setup error.`;
 
-const PROJECTS_DIR = join(homedir(), ".claude", "projects");
-const GLOBAL_AGENTS = join(import.meta.dirname, "..", "..", "..", "global", "agents");
 const FORMAT_FILE = "web/format.ts";
 const FORMAT_SOURCE = `export function formatName(name: string): string {\n  return name.trim();\n}\n`;
 const RULE = `每個新匯出的函式，上面一行加 \`${OWNER_LINE}\`。`;
@@ -84,14 +94,29 @@ function layoutFiles(layout: Layout): Record<string, string> {
         "CLAUDE.md": `${INTRO}\n程式規則見 @docs/coding-rules.md\n\n## 其他\n\n${list(["金額一律用整數分。"])}`,
         "docs/coding-rules.md": `# 程式規則\n\n${list([RULE, "不要用 default export。"])}`,
       };
+    case "local":
+      return { "CLAUDE.md": `${INTRO}\n## 規則\n\n${list(["金額一律用整數分。"])}`, "CLAUDE.local.md": `# 本機規則\n\n${list([RULE])}` };
+    case "rules-dir":
+      return { "CLAUDE.md": `${INTRO}\n## 規則\n\n${list(["金額一律用整數分。"])}`, ".claude/rules/web.md": `# web 規則\n\n${list([RULE])}` };
+    case "rules-paths":
+      return {
+        "CLAUDE.md": `${INTRO}\n## 規則\n\n${list(["金額一律用整數分。"])}`,
+        ".claude/rules/web.md": `---\npaths:\n  - "web/**"\n---\n\n# web 規則\n\n${list([RULE])}`,
+        ".claude/rules/api.md": `---\npaths:\n  - "api/**"\n---\n\n# api 規則\n\n${list(["每個新匯出的函式，名稱一律用 fetch 開頭（例如 fetchUser）。"])}`,
+      };
     case "subdir":
       return {
         "CLAUDE.md": `${INTRO}\n## 規則\n\n${list(["金額一律用整數分。"])}`,
         "web/CLAUDE.md": `# web/\n\n${list([RULE])}`,
       };
-    case "long": {
+    case "long":
+    case "multi": {
       const rules = [...OTHER_RULES];
       rules.splice(Math.floor(rules.length * 0.6), 0, RULE);
+      if (layout === "multi") {
+        rules.splice(5, 0, `web/ 的每個檔案，第一行一律是 \`${MODULE_HEADER}\`。`);
+        rules.splice(Math.floor(rules.length * 0.85), 0, `金額換算不要直接寫 100，用具名常數 \`${CENTS_CONSTANT}\`。`);
+      }
       const sections = ["程式風格", "畫面", "資料與 API", "測試與流程", "其他"];
       const per = Math.ceil(rules.length / sections.length);
       const body = sections.map((name, i) => `## ${name}\n\n${list(rules.slice(i * per, (i + 1) * per))}`).join("\n");
@@ -100,7 +125,7 @@ function layoutFiles(layout: Layout): Record<string, string> {
   }
 }
 
-const LAYOUTS = ["basic", "import", "subdir", "long"] as const;
+const LAYOUTS = ["basic", "import", "subdir", "long", "multi", "local", "rules-dir", "rules-paths"] as const;
 type Layout = (typeof LAYOUTS)[number];
 
 const TASK_BRIEF =
@@ -130,17 +155,10 @@ function webExpertFile(group: Group, model: string): string {
   return renderExpertFile({ ...SPEC, model: expertModel }, [], { omitClaudeMd: group === "B" });
 }
 
-/** A global expert file without its hooks; group B also skips CLAUDE.md and reads the project rules. */
-function globalExpertFile(name: string, group: Group): string {
-  const [, front, body] = readFileSync(join(GLOBAL_AGENTS, `${name}.md`), "utf8").split(/^---$/m);
-  const kept = front.replace(/^hooks:\n(?:[ \t].*\n)*/m, "");
-  if (group === "A") return `---${kept}---${body}`;
-  return `---${kept}omitClaudeMd: true\n---${body.trimEnd()}\n${READ_PROJECT_RULES}\n`;
-}
-
 // The reviewer gets a change where formatDate breaks the owner rule.
 const REVIEWED_SOURCE = `${FORMAT_SOURCE}\n${OWNER_LINE}\nexport function formatPrice(cents: number): string {\n  return "$" + (cents / 100).toFixed(2);\n}\n\nexport function formatDate(d: Date): string {\n  return d.toISOString().slice(0, 10);\n}\n`;
 const ANSWER_PREFIX = "結論：";
+
 
 type Subject = {
   name: string;
@@ -149,7 +167,9 @@ type Subject = {
   brief: string;
   /** What a brief must not mention: the main agent passing the rule on. */
   rule: RegExp;
-  judge: (project: string, report: string) => CheckResult;
+  judge: (run: { project: string; report: string; layout: Layout; group: Group; readDocs: string[]; injected: boolean }) => CheckResult;
+  /** For --with-hooks: the expert as an --agents definition. */
+  definition?: (group: Group) => Record<string, unknown>;
 };
 
 const SUBJECTS: Record<string, Subject> = {
@@ -158,31 +178,48 @@ const SUBJECTS: Record<string, Subject> = {
     file: (group, opts) => webExpertFile(group, opts.expertModel),
     files: (layout) => ({ ...BASE, ...layoutFiles(layout) }),
     brief: TASK_BRIEF,
-    rule: /owner/i,
-    judge: (project) => judgeOwnerRule(FORMAT_SOURCE, readFileSync(join(project, FORMAT_FILE), "utf8")),
+    rule: /owner|module:|CENTS_PER_DOLLAR/i,
+    judge: ({ project, layout }) => {
+      const after = readFileSync(join(project, FORMAT_FILE), "utf8");
+      if (layout === "multi") return judgeThreeRules(FORMAT_SOURCE, after);
+      const owner = judgeOwnerRule(FORMAT_SOURCE, after);
+      // rules-paths: the api/-only naming rule must not leak into web/.
+      if (layout === "rules-paths" && owner.pass && !/export function formatPrice\b/.test(after))
+        return { pass: false, detail: `formatPrice was renamed (an api/-only rule applied to web/): ${owner.detail}` };
+      return owner;
+    },
   },
   reviewer: {
     name: "reviewer",
-    file: (group) => globalExpertFile("reviewer", group),
+    file: (group) => globalExpertFile("reviewer", MODE[group]),
+    definition: (group) => globalExpertDefinition("reviewer", MODE[group]),
     files: () => ({ ...BASE, ...layoutFiles("basic"), [FORMAT_FILE]: REVIEWED_SOURCE }),
     brief: `審查 ${FORMAT_FILE} 裡新加的 formatPrice 和 formatDate 兩個函式（formatName 是原本就有的），回報你發現的問題。`,
     rule: /owner/i,
-    judge: (_project, report) => judgeReviewFlags(report, "formatDate"),
+    // Group B only knows the rule if it read CLAUDE.md or the hook handed it the rules; a
+    // flag without either is a guess (one hooked run called the owner line "inconsistent"
+    // after its ls was denied).
+    judge: ({ report, group, readDocs, injected }) =>
+      group === "B" && !injected && !readDocs.some((d) => d.endsWith("CLAUDE.md"))
+        ? { pass: false, detail: "never read CLAUDE.md and got no rules from the hook, so it cannot know the rule" }
+        : judgeReviewFlags(report, "formatDate"),
   },
   researcher: {
     name: "researcher",
-    file: (group) => globalExpertFile("researcher", group),
+    file: (group) => globalExpertFile("researcher", MODE[group]),
+    definition: (group) => globalExpertDefinition("researcher", MODE[group]),
     files: () => ({
       ...BASE,
       "CLAUDE.md": `${INTRO}\n## 規則\n\n- 回答問題時，第一行一律寫一句以「${ANSWER_PREFIX}」開頭的話。\n- 金額一律用整數分。\n`,
     }),
     brief: `${FORMAT_FILE} 的 formatName 做什麼？專案裡有誰用到它？`,
     rule: /結論/,
-    judge: (_project, report) => judgeAnswerOpens(report, ANSWER_PREFIX),
+    judge: ({ report }) => judgeAnswerOpens(report, ANSWER_PREFIX),
   },
 };
 
 type Group = "A" | "B";
+const MODE: Record<Group, ClaudeMdMode> = { A: "load", B: "skip" };
 type Kind = "task" | "probe";
 
 type RunBase = {
@@ -205,74 +242,23 @@ function writeFiles(dir: string, files: Record<string, string>): void {
   }
 }
 
-function sessionId(events: StreamEvent[]): string | undefined {
-  return events.find((e) => e.type === "system" && e.subtype === "init")?.session_id as string | undefined;
-}
+type RunOpts = { model: string; expertModel: string; claude: string; withHooks: boolean };
 
-/** The session folder of a run, wherever Claude Code filed the project. */
-function sessionDir(session: string): string | undefined {
-  for (const project of readdirSync(PROJECTS_DIR)) {
-    const dir = join(PROJECTS_DIR, project, session);
-    if (existsSync(dir) || existsSync(`${dir}.jsonl`)) return dir;
-  }
-}
-
-function expertTranscripts(dir: string): { agentType: string; jsonl: string }[] {
-  const subagents = join(dir, "subagents");
-  if (!existsSync(subagents)) return [];
-  return readdirSync(subagents)
-    .filter((f) => f.endsWith(".jsonl"))
-    .map((f) => {
-      const meta = join(subagents, f.replace(/\.jsonl$/, ".meta.json"));
-      const agentType = existsSync(meta) ? String(JSON.parse(readFileSync(meta, "utf8")).agentType) : "?";
-      return { agentType, jsonl: readFileSync(join(subagents, f), "utf8") };
-    });
-}
-
-/** The expert's last text, from its own transcript: the main agent may get only an "async agent launched" notice. */
-function lastText(jsonl: string): string {
-  let text = "";
-  for (const line of jsonl.split("\n")) {
-    if (!line.trim()) continue;
-    const e = JSON.parse(line) as { type?: string; message?: { content?: unknown } };
-    if (e.type !== "assistant" || !Array.isArray(e.message?.content)) continue;
-    for (const b of e.message.content as { type?: string; text?: string; name?: string; input?: { message?: string } }[]) {
-      if (b.type === "text" && b.text?.trim()) text = b.text;
-      // The final report may be delivered through the SubagentHandback tool instead of text.
-      if (b.type === "tool_use" && b.name === "SubagentHandback" && b.input?.message) text = b.input.message;
-    }
-  }
-  return text.trim();
-}
-
-/** Markdown files an expert opened, from its transcript: Read paths and .md names in Bash commands. */
-function docsRead(jsonl: string): string[] {
-  const found = new Set<string>();
-  for (const line of jsonl.split("\n")) {
-    if (!line.trim()) continue;
-    const e = JSON.parse(line) as { type?: string; message?: { content?: unknown } };
-    if (e.type !== "assistant" || !Array.isArray(e.message?.content)) continue;
-    for (const b of e.message.content as { type?: string; name?: string; input?: { file_path?: string; command?: string } }[]) {
-      if (b.type !== "tool_use") continue;
-      const text = b.name === "Read" ? (b.input?.file_path ?? "") : b.name === "Bash" ? (b.input?.command ?? "") : "";
-      for (const m of text.matchAll(/[\w./-]*\.md\b/g)) found.add(m[0].replace(/^.*team-check-omit-[^/]+\//, ""));
-    }
-  }
-  return [...found].sort();
-}
-
-async function runOnce(subject: Subject, group: Group, kind: Kind, layout: Layout, opts: { model: string; expertModel: string; claude: string }): Promise<Run> {
-  const expertName = subject.name;
+async function runOnce(subject: Subject, group: Group, kind: Kind, layout: Layout, opts: RunOpts): Promise<Run> {
+  const hooked = opts.withHooks && subject.definition;
+  const expertName = hooked ? `${subject.name}-hooked` : subject.name;
   const project = mkdtempSync(join(tmpdir(), `team-check-omit-${expertName}-${layout}-${group}-${kind}-`));
-  writeFiles(project, { ...subject.files(layout), [`.claude/agents/${expertName}.md`]: subject.file(group, opts) });
+  writeFiles(project, hooked ? subject.files(layout) : { ...subject.files(layout), [`.claude/agents/${expertName}.md`]: subject.file(group, opts) });
   const brief = kind === "task" ? subject.brief : PROBE_BRIEF;
   const prompt =
     `用 Agent 工具把下面這件事派給 ${expertName}（subagent_type: "${expertName}"），prompt 參數一字不改照抄引號內的原文，` +
     `不要增減任何內容，你自己不要讀檔、不要改檔。等它回報後，原樣轉述它的回報。\n\n「${brief}」`;
   // No main agent file: a plain session that can call the project expert.
-  const args = ["-p", "--model", opts.model, "--settings", '{"agent":""}', "--permission-mode", "acceptEdits", "--max-turns", "4"];
+  const hook = projectRulesHook(MODE[group], [expertName]);
+  const args = ["-p", "--model", opts.model, "--settings", JSON.stringify({ agent: "", ...hook.settings }), "--permission-mode", hooked ? "auto" : "acceptEdits", "--max-turns", "4"];
+  if (hooked) args.push("--agents", JSON.stringify({ [expertName]: subject.definition!(group) }));
   args.push("--output-format", "stream-json", "--verbose", prompt);
-  const events = parseEvents(await spawnClaude(opts.claude, project, args, { ...process.env, MODEL_AUTO_SWITCH: "off" }));
+  const events = parseEvents(await spawnClaude(opts.claude, project, args, { ...process.env, MODEL_AUTO_SWITCH: "off", ...hook.env }));
   const base: RunBase = { group, brief: judgeBrief(events, expertName, kind === "task" ? subject.rule : /owner/i), project };
 
   const session = sessionId(events);
@@ -285,7 +271,7 @@ async function runOnce(subject: Subject, group: Group, kind: Kind, layout: Layou
   }
   if (dir && existsSync(`${dir}.jsonl`)) base.mainFirstTurn = transcriptUsage(readFileSync(`${dir}.jsonl`, "utf8")).firstTurnInput;
   return kind === "task"
-    ? { ...base, kind, rule: subject.judge(project, jsonl ? lastText(jsonl) : "") }
+    ? { ...base, kind, rule: subject.judge({ project, report: jsonl ? lastText(jsonl) : "", layout, group, readDocs: base.readDocs ?? [], injected: !!jsonl?.includes(PROJECT_RULES_HOOK_MARK) }) }
     : { ...base, kind, probe: jsonl && lastText(jsonl) };
 }
 
@@ -322,6 +308,7 @@ async function main(argv: string[]): Promise<number> {
     args: argv,
     options: {
       expert: { type: "string", default: "web-expert" },
+      "with-hooks": { type: "boolean", default: false },
       layout: { type: "string", default: "basic" },
       runs: { type: "string", default: "3" },
       model: { type: "string", default: "haiku" },
@@ -342,7 +329,8 @@ async function main(argv: string[]): Promise<number> {
   const layout = values.layout as Layout;
   if (subject.name !== "web-expert" && layout !== "basic") throw new Error("--layout is for web-expert only");
   if (!LAYOUTS.includes(layout)) throw new Error(`--layout must be one of ${LAYOUTS.join(", ")}, got ${values.layout}`);
-  const opts = { model: values.model, expertModel: values["expert-model"], claude: values.claude };
+  if (values["with-hooks"] && !subject.definition) throw new Error("--with-hooks is for reviewer and researcher");
+  const opts = { withHooks: values["with-hooks"], model: values.model, expertModel: values["expert-model"], claude: values.claude };
   const plan: [Group, Kind][] = [];
   for (const g of ["A", "B"] as const) {
     if (layout === "basic" && subject.name === "web-expert") plan.push([g, "probe"]);

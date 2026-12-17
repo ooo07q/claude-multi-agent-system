@@ -61,23 +61,4 @@
 - 建議都還沒動，交給使用者決定：建隊為寫程式的專家自動加這兩樣；全域 reviewer、researcher 也加；主 agent 的 humanizer-tw 先不動；停用用不到的 skill；`dispatch.ts` 平常用 `--only`。
 - 沒驗：專案 CLAUDE.md 有 `@` 引入或子資料夾 CLAUDE.md 時，B 組專家自己讀會不會漏；規則多、檔案長時的遵守率。
 
-
-2026-12-16：補驗上次「沒驗」的項目（`omit-claude-md.ts --layout`，詳見 `docs/research/token-cost.md` 4.1、5 節）。
-
-- 規則放在 `@` 引入的檔、`web/CLAUDE.md`、約 40 條規則的長 CLAUDE.md 中間：A、B 組都是 3/3。B 組開工量都約 4.5k。
-- 設了 `omitClaudeMd` 的專家用 Read 打開子資料夾的檔時，Claude Code 仍會附上那個資料夾的 CLAUDE.md；用 Bash `cat` 打開就不會。子資料夾那組有 2 次是這樣才補上規則。建議 1 的那一行要加「也讀要改的資料夾裡的 CLAUDE.md」。
-- 檢查器現況：`dispatch.ts --runs 1` 10 個 session 合計 1.84M input，照預設 30 個 session 約 5.5M（之前估的 2.5M 偏低）；`build-team-check.ts` 一次 1.69M。
-
-2026-12-17：第二輪實測（`docs/research/token-cost.md` 第 7 節）。
-
-- `cli.ts` 的探測改成 `--max-turns 1`（已改）：build-team 5 步、`cli.ts --tools --skill` 5 項全過；`build-team-check.ts` 一次 1.69M → 1.12M input。
-- `dispatch.ts` 加 `--omit-claude-md`（預設關）：9/10，失敗的第 10 題再各跑 3 次，原樣和開啟都 3/3；專家合計 input 少 37%，全部少 18%。
-
-2026-12-17（第三輪，`docs/research/token-cost.md` 第 8 節）：
-
-- 重構：B 組那一行移進 `team.ts`（`READ_PROJECT_RULES`、`renderExpertFile` 的 `omitClaudeMd` 選項，預設關，建隊產生的檔不變）；實驗結果拆成任務、探針兩種型別。
-- `dispatch.ts --stop-early`、`build-team-check.ts --reuse-skill-check`（都預設關）：dispatch 那 5 題少 60%，build-team-check 從最初 1.69M 降到 0.72M。
-- 建議 2 實測：reviewer、researcher 都 3/3 對 3/3，整件任務少 48%、60%。
-- 建議 3 實測：要用時才載入 humanizer-tw 反而多 71%；完全拿掉少 36%，品質要使用者盲評。
-- 建議 4 實測：skill 只列名字只省約 0.4k，pptx skill 不再被用到。不建議。
-
+2026-12-16 之後的補驗、檢查器省 token 和建議 1–5 的實測，統一記在 `08-token-cost-follow-up.md`。

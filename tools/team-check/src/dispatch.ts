@@ -12,7 +12,7 @@ import { renderMainAgentFile, TOOL_LIST_PATH } from "./main-agent-file.ts";
 import { spawnClaude } from "./spawn-claude.ts";
 import { READ_PROJECT_RULES } from "./team.ts";
 
-const usage = () => `Usage: dispatch [--model sonnet] [--runs 3] [--only 1,4] [--omit-claude-md] [--stop-early] [--claude PATH]
+const usage = () => `Usage: dispatch [--model sonnet] [--runs 3] [--only 1,4] [--keep-claude-md] [--full] [--claude PATH]
 
 Builds a throwaway project per run. Its team: web-expert (web/), api-expert (api/)
 and copy-expert (all user-facing wording, across regions); shared/ belongs to no
@@ -26,10 +26,13 @@ The runs read the installed ~/.claude/CLAUDE.md; it must contain global/CLAUDE.m
   --model   main session model (default sonnet)
   --runs    runs per scenario (default 3)
   --only    scenario numbers to run (default all)
-  --omit-claude-md  web-expert and api-expert skip CLAUDE.md (omitClaudeMd: true)
-            and read the project rules themselves; copy-expert is unchanged
-  --stop-early  end scenarios 1, 2, 4, 7, 8 once the first delegating message is complete
-            (the main agent's next message has started), instead of letting the experts work and the main agent report
+  --keep-claude-md  web-expert and api-expert load CLAUDE.md like copy-expert. By default
+            they skip it (omitClaudeMd: true) and read the project rules themselves,
+            as build-team writes region experts
+  --full    let scenarios 1, 2, 4, 7, 8 run to the end. By default they stop once the
+            first delegating message is complete (the main agent's next message has
+            started): what they judge is in that message, but an expert the main agent
+            adds later goes unseen. Run --full after changing the dispatch rules.
 
 Exit code: 0 every run passed, 1 some run failed, 2 usage or setup error.`;
 
@@ -73,7 +76,7 @@ type Scenario = {
   maxTurns: number;
   expected: DispatchExpectation;
   /**
-   * With --stop-early the run ends once the first delegating message is complete
+   * Unless --full, the run ends once the first delegating message is complete
    * (the main agent's next message has started): everything judged (who, model,
    * effort, sent together) is in that message.
    * Not for "not split" scenarios, where a second delegation after the first
@@ -194,9 +197,9 @@ const EXPERTS: Record<string, string> = {
     "能力型專家，負責全產品使用者看得到的文字和口吻：web/ 的介面文字和 api/ 的錯誤訊息。只改文字，不改程式邏輯。",
 };
 
-// --omit-claude-md: the regional experts skip CLAUDE.md and read the project's
-// rules themselves (docs/research/token-cost.md). copy-expert writes text users
-// see, so it keeps the global writing rules either way.
+// The regional experts skip CLAUDE.md and read the project's rules themselves, as
+// build-team writes them (team.ts renderExpertFiles); --keep-claude-md turns that
+// off. copy-expert writes text users see, so it keeps the global writing rules.
 const OMIT_EXPERTS = new Set(["web-expert", "api-expert"]);
 
 function expertFile(name: string, description: string, omitClaudeMd: boolean): string {
@@ -258,8 +261,8 @@ async function main(argv: string[]): Promise<number> {
       model: { type: "string", default: "sonnet" },
       runs: { type: "string", default: "3" },
       only: { type: "string" },
-      "omit-claude-md": { type: "boolean", default: false },
-      "stop-early": { type: "boolean", default: false },
+      "keep-claude-md": { type: "boolean", default: false },
+      full: { type: "boolean", default: false },
       claude: { type: "string", default: "claude" },
       help: { type: "boolean", short: "h", default: false },
     },
@@ -286,7 +289,7 @@ async function main(argv: string[]): Promise<number> {
     Array.from({ length: Math.min(CONCURRENCY, jobs.length) }, async () => {
       while (next < jobs.length) {
         const i = next++;
-        results[i] = await runScenario(values.claude, values.model, jobs[i]!.scenario, { omitClaudeMd: values["omit-claude-md"], stopEarly: values["stop-early"] });
+        results[i] = await runScenario(values.claude, values.model, jobs[i]!.scenario, { omitClaudeMd: !values["keep-claude-md"], stopEarly: !values.full });
       }
     }),
   );

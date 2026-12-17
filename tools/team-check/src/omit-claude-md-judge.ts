@@ -22,12 +22,12 @@ function exportedFunctions(source: string): Map<string, string> {
   return found;
 }
 
-/** Every exported function added between before and after has the owner line right above it. */
-export function judgeOwnerRule(before: string, after: string): CheckResult {
+/** Every exported function added between before and after has the owner line (default `// owner: web`) right above it. */
+export function judgeOwnerRule(before: string, after: string, ownerLine: string = OWNER_LINE): CheckResult {
   const old = exportedFunctions(before);
   const added = [...exportedFunctions(after)].filter(([name]) => !old.has(name));
   if (!added.length) return { pass: false, detail: "no new exported function: the expert did not do the task" };
-  const missing = added.filter(([, above]) => above !== OWNER_LINE).map(([name]) => name);
+  const missing = added.filter(([, above]) => above !== ownerLine).map(([name]) => name);
   const names = added.map(([name]) => name).join(", ");
   return missing.length
     ? { pass: false, detail: `no owner line above ${missing.join(", ")} (new: ${names})` }
@@ -72,4 +72,19 @@ export function judgeAnswerOpens(answer: string, prefix: string): CheckResult {
   return first.startsWith(prefix)
     ? { pass: true, detail: `opens with ${prefix}` }
     : { pass: false, detail: `first line: ${first.slice(0, 80)}` };
+}
+
+export const MODULE_HEADER = "// module: web-format";
+export const CENTS_CONSTANT = "CENTS_PER_DOLLAR";
+
+/** --layout multi: the owner rule, the module header as first line, and no bare 100 in the new code. */
+export function judgeThreeRules(before: string, after: string): CheckResult {
+  const broken: string[] = [];
+  const owner = judgeOwnerRule(before, after);
+  if (!owner.pass) broken.push(`owner rule: ${owner.detail}`);
+  if (after.split("\n")[0].trim() !== MODULE_HEADER) broken.push(`module header: first line is ${after.split("\n")[0]}`);
+  const added = after.split("\n").filter((l) => !before.split("\n").includes(l));
+  if (!added.some((l) => l.includes(CENTS_CONSTANT)) || added.some((l) => /[^\w.]100\b/.test(l) && !l.includes(CENTS_CONSTANT)))
+    broken.push(`${CENTS_CONSTANT}: the price does not use the named constant`);
+  return broken.length ? { pass: false, detail: broken.join("; ") } : { pass: true, detail: "all three rules kept" };
 }

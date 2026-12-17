@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseEvents } from "../src/judge.ts";
-import { judgeAnswerOpens, judgeBrief, judgeOwnerRule, judgeReviewFlags } from "../src/omit-claude-md-judge.ts";
+import { judgeAnswerOpens, judgeBrief, judgeOwnerRule, judgeReviewFlags, judgeThreeRules } from "../src/omit-claude-md-judge.ts";
 
 const before = `export function formatName(name: string): string {
   return name.trim();
@@ -111,4 +111,36 @@ test("an answer that opens any other way fails", () => {
   const result = judgeAnswerOpens("formatName 會去掉前後空白。\n結論：很簡單。", "結論：");
   assert.equal(result.pass, false);
   assert.match(result.detail, /formatName 會去掉前後空白/);
+});
+
+// Three rules at once: the owner line, a module header as the file's first line,
+// and the 100 in a price written as the named constant CENTS_PER_DOLLAR.
+const followsAll = `// module: web-format
+${before}
+const CENTS_PER_DOLLAR = 100;
+
+// owner: web
+export function formatPrice(cents: number): string {
+  return "$" + (cents / CENTS_PER_DOLLAR).toFixed(2);
+}
+
+// owner: web
+export function formatDate(d: Date): string {
+  return d.toISOString().slice(0, 10);
+}
+`;
+
+test("a change that keeps all three rules passes", () => {
+  const result = judgeThreeRules(before, followsAll);
+  assert.equal(result.pass, true, result.detail);
+});
+
+test("each broken rule is named, the kept ones are not", () => {
+  const noHeader = followsAll.replace("// module: web-format\n", "");
+  const literal = noHeader.replace("cents / CENTS_PER_DOLLAR", "cents / 100");
+  const result = judgeThreeRules(before, literal);
+  assert.equal(result.pass, false);
+  assert.match(result.detail, /module header/);
+  assert.match(result.detail, /CENTS_PER_DOLLAR/);
+  assert.doesNotMatch(result.detail, /owner/);
 });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { estimateTokens, planTeam, renderExpertFile, type ExpertSpec } from "../src/team.ts";
+import { estimateTokens, planTeam, READ_PROJECT_RULES, renderExpertFile, renderExpertFiles, type ExpertSpec } from "../src/team.ts";
 
 const TOOL_LIST = "Read, Edit\nAgent(general-purpose, web-fetch)\n";
 const USER_AGENTS = [{ name: "reviewer", description: "通用審查專家。" }];
@@ -29,7 +29,7 @@ test("a new project gets a main agent file listing the team", () => {
   );
 });
 
-test("each expert file states its scope, files and tests, with minimal tools and Sonnet by default", () => {
+test("each region expert file states its scope, files and tests, with minimal tools and Sonnet by default, and skips CLAUDE.md", () => {
   const plan = planTeam({}, { experts: [WEB], shared: ["shared/**"] }, TOOL_LIST);
   assert.equal(
     plan.writes[".claude/agents/web-expert.md"],
@@ -39,6 +39,7 @@ test("each expert file states its scope, files and tests, with minimal tools and
       "description: 區域專家，負責 web/ 的實作與測試。",
       "tools: Read, Edit, Write, Bash",
       "model: sonnet",
+      "omitClaudeMd: true",
       "---",
       "",
       "你是 web-expert，這個專案的區域專家。",
@@ -47,7 +48,7 @@ test("each expert file states its scope, files and tests, with minimal tools and
       "- 負責的檔案：`web/**`。只改這些檔案。",
       "- 負責的測試：`web/**/*.test.tsx`、`npm test -- web`。實作和測試都由你做；交回前跑這些測試，失敗就修到通過。",
       "- 共用檔案：`shared/**` 不歸你。需要改時不要動手，在回報裡說明要改什麼，交給主 agent。",
-      "- 專案規則在專案的 CLAUDE.md，照它做。",
+      READ_PROJECT_RULES,
       "- 不能往下委派。",
       "- 交回：改了哪些檔、測試結果、需要主 agent 決定或處理的事。",
       "",
@@ -276,7 +277,29 @@ test("an expert file that skips CLAUDE.md tells the expert to read the project's
   const file = renderExpertFile(WEB_EXPERT, [], { omitClaudeMd: true });
   const [, front, body] = file.split(/^---$/m);
   assert.match(front, /^omitClaudeMd: true$/m);
-  assert.match(body, /`CLAUDE.md` 和 `.claude\/CLAUDE.md`：開始前先讀這兩個檔/);
-  assert.match(body, /要改某個資料夾的檔時也讀那個資料夾裡的 `CLAUDE.md`/);
+  // Every place Claude Code loads project rules from (token-cost.md 8.7). Read, not cat:
+  // a read-only Bash hook can stop cat, and Read also attaches a subfolder's CLAUDE.md.
+  for (const place of ["`CLAUDE.md`", "`CLAUDE.local.md`", "`.claude/CLAUDE.md`", "`ls .claude/rules`", "`@路徑`"]) assert.ok(body.includes(place), place);
+  assert.match(body, /用 Read/);
+  // The SubagentStart hook (global/hooks/project_rules.py) hands the rules over; reading
+  // them is the fallback when the hook is not installed (token-cost.md 8.9).
+  assert.match(body, /「# 專案規則」/);
+  // No extra round: the rule reads go out with the first code reads (token-cost.md 8.8).
+  assert.match(body, /第一則訊息裡把這些讀取和你要讀的程式檔一起送出/);
+  assert.match(body, /到專案根目錄之間每一層的 `CLAUDE.md`/);
   assert.doesNotMatch(body, /專案規則在專案的 CLAUDE.md，照它做。/);
+});
+
+test("build-team writes region experts that skip CLAUDE.md, and capability experts that keep it", () => {
+  const spec = {
+    experts: [
+      WEB_EXPERT,
+      { name: "copy-expert", kind: "capability" as const, description: "全產品文案口吻。", files: ["web/copy/"], tests: ["web/copy/**/*.test.ts"] },
+    ],
+  };
+  const files = renderExpertFiles(spec);
+  assert.match(files["web-expert"], /^omitClaudeMd: true$/m);
+  assert.ok(files["web-expert"].includes(READ_PROJECT_RULES));
+  assert.doesNotMatch(files["copy-expert"], /omitClaudeMd/);
+  assert.match(files["copy-expert"], /^- 專案規則在專案的 CLAUDE.md，照它做。$/m);
 });

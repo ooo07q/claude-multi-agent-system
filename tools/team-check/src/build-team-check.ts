@@ -15,15 +15,16 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { parseArgs } from "node:util";
 import { parseEvents, type CheckResult, type StreamEvent } from "./judge.ts";
+import { skillCheckAfterApply, subcommand, teamCalls, type ToolRun } from "./build-team-events.ts";
 import { spawnClaude } from "./spawn-claude.ts";
 
-const USAGE = `Usage: build-team-check [--model sonnet] [--keep] [--reuse-skill-check] [--claude PATH]
+const USAGE = `Usage: build-team-check [--model sonnet] [--keep] [--rerun-check] [--claude PATH]
 
   --model  main session model for the build-team runs (default sonnet)
   --keep   keep the throwaway project and print its path
-  --reuse-skill-check  step 2b reads the team check the skill itself ran after apply
-           (the tool's own output in the stream) instead of running it again;
-           runs it again when the skill did not, or when that run did not pass
+  --rerun-check  step 2b always runs the team check itself. By default it reads the
+           check the skill ran after apply (the tool's own output in the stream) and
+           runs it again only when the skill did not, or when that run did not pass
 
 Exit code: 0 every step passed, 1 some step failed, 2 usage or setup error.`;
 
@@ -83,30 +84,6 @@ function changedFiles(before: Map<string, string>, after: Map<string, string>): 
   return [...paths].filter((p) => before.get(p) !== after.get(p)).sort();
 }
 
-type ToolRun = { command: string; output: string };
-
-/** The team.ts calls of a session, with their output. */
-function teamCalls(events: StreamEvent[]): ToolRun[] {
-  const uses = new Map<string, string>();
-  const runs: ToolRun[] = [];
-  for (const e of events) {
-    const blocks = Array.isArray(e.message?.content) ? (e.message!.content as Record<string, unknown>[]) : [];
-    for (const b of blocks) {
-      if (e.type === "assistant" && b.type === "tool_use" && b.name === "Bash") {
-        const command = String((b.input as { command?: string })?.command ?? "");
-        if (command.includes("team.ts")) uses.set(String(b.id), command);
-      }
-      if (e.type === "user" && b.type === "tool_result" && uses.has(String(b.tool_use_id))) {
-        const c = b.content;
-        const output = typeof c === "string" ? c : Array.isArray(c) ? c.map((x) => (x as { text?: string }).text ?? "").join("") : "";
-        runs.push({ command: uses.get(String(b.tool_use_id))!, output });
-      }
-    }
-  }
-  return runs;
-}
-
-const subcommand = (run: ToolRun, name: string) => new RegExp(`team\\.ts"?\\s+${name}\\b`).test(run.command);
 
 function finalText(events: StreamEvent[]): string {
   const result = events.findLast((e) => e.type === "result");
@@ -147,7 +124,7 @@ async function main(argv: string[]): Promise<number> {
     options: {
       model: { type: "string", default: "sonnet" },
       keep: { type: "boolean", default: false },
-      "reuse-skill-check": { type: "boolean", default: false },
+      "rerun-check": { type: "boolean", default: false },
       claude: { type: "string", default: "claude" },
       help: { type: "boolean", short: "h", default: false },
     },
@@ -213,11 +190,8 @@ async function main(argv: string[]): Promise<number> {
     if (!ranApply) return 1;
 
     // The skill runs check itself after apply. Its output is the tool's, not the model's
-    // account of it, so with --reuse-skill-check a passing run after apply is enough.
-    const calls = teamCalls(second);
-    const applied = calls.findLastIndex((r) => subcommand(r, "apply") && r.output.includes("已寫入"));
-    const skillCheck = calls.slice(applied + 1).findLast((r) => subcommand(r, "check"));
-    if (values["reuse-skill-check"] && skillCheck && /^all \d+ checks passed$/m.test(skillCheck.output)) {
+    // account of it, so unless --rerun-check a passing run after apply is enough.
+    if (!values["rerun-check"] && skillCheckAfterApply(second)) {
       log("2b. the written team passes team-check", pass(`team ${experts(project).join(", ")} (the skill's own check run after apply)`));
     } else {
       const checker = spawnSync(process.execPath, [TEAM_CLI, "check", project], { encoding: "utf8" });

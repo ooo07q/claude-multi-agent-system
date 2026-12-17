@@ -138,13 +138,16 @@ input 合計裡 73–78% 是讀 cache，其餘幾乎都是寫入 cache。依此�
 - 團隊檢查（`cli.ts --allow/--deny`）只看委派成不成功，用不到全域 CLAUDE.md。`claude --setting-sources project,local` 可以不載入使用者 CLAUDE.md，但也會一起拿掉使用者層的專家、主 agent 設定和 plugin，團隊檢查要驗的正是這些，所以不能用。
 - 本身已經省的：團隊檢查用 Haiku、`--max-turns 1`（第 7 節）。
 
-## 6. 建議（交給使用者決定）
+## 6. 建議和採用結果
 
-1. **建隊時，寫程式的區域專家自動加上 `omitClaudeMd: true` 和「開始前先讀 `CLAUDE.md` 和 `.claude/CLAUDE.md`」。** 實驗支持：規則遵守 6/6 對 6/6，規則放在 `@` 引入的檔、子資料夾或長檔中間時也都是 3/3 對 3/3；開工量 15.0k → 4.5k，小任務 input 總量少 32–68%。那一行最好再加「要改某個資料夾的檔時，也讀那個資料夾裡的 `CLAUDE.md`」，因為子資料夾的規則目前要靠專家剛好用 Read 打開檔案才會附上（4.1 節）。改的是 `tools/team-check/src/team.ts` 的 `renderExpertFile`，已經建好的團隊要重新跑 `/build-team` 才會套用。能力型專家（例如口吻統一）要照寫作規則寫使用者看得到的文字，不加。
-2. **全域的 reviewer、researcher 也加同樣兩樣。** 它們的回報只交給主 agent，用不到寫作規則。實測（第 8.2 節）：兩位都 3/3 對 3/3，開工量 14.7k → 4.2k、15.1k → 4.7k，整件任務少 48%、60%。writer 不加，它要照寫作規則寫。
-3. **主 agent 的 humanizer-tw：「要用時才載入」不要做，「完全拿掉」要先由使用者盲評。** 實測（第 8.3 節）：要用時才載入讓中文對話的 input 多 71%；完全拿掉少 36%，但現有的自動檢查分不出品質差異。
-4. **skill 清單：不建議動。** 實測（第 8.4 節）：全部改成只列名字只省約 0.4k，pptx 的 skill 從 2/2 被用到變成 0/2。
-5. **檢查器**：`dispatch.ts` 照預設跑一次約 5.5M input token（估算，依 `--runs 1` 實測推算），平常用 `--only` 跑改到的題目，規則大改時才跑全部。
+2026-12-17 使用者決定：有實測過的照建議改。每項的實測見第 8 節。
+
+1. **已採用：建隊時，區域專家加 `omitClaudeMd: true` 和讀專案規則那一行。** `team.ts` 的 `renderExpertFiles` 對區域專家打開這個選項，能力型專家（例如口吻統一）要寫使用者看得到的文字，照常載入。專案規則改由 SubagentStart hook `global/hooks/project_rules.py` 在專家開工時附上（第 8.9 節）；專家檔裡的 `READ_PROJECT_RULES` 是沒裝 hook 時的備援，寫明要讀哪些檔。已經建好的團隊要重新跑 `/build-team` 才會套用。
+2. **已採用：全域的 reviewer、researcher 也加同樣兩樣。** 改在 `global/agents/`，並已複製到 `~/.claude/agents/`（舊檔備份在 `~/.claude/backups/agents-*/`）。writer 要照寫作規則寫，不加。
+   hook 用 `node tools/team-check/src/install-project-rules-hook.ts` 安裝（會改 `~/.claude/settings.json`，先備份）。
+3. **不改：主 agent 的 humanizer-tw。** 「要用時才載入」讓中文對話的 input 多 71%；「完全拿掉」少 36%，但 Opus 盲評 A（常駐）7 票、C（拿掉）5 票，沒有證據說拿掉不影響品質。
+4. **不改：skill 清單。** 全部改成只列名字只省約 0.4k，pptx 的 skill 從 2/2 被用到變成 0/2。
+5. **檢查器：省 token 的做法改成預設。** `dispatch.ts` 預設提早停、區域專家不讀 CLAUDE.md（`--full`、`--keep-claude-md` 關掉）；`build-team-check.ts` 預設採用 skill 自己的檢查結果（`--rerun-check` 關掉）。平常改了什麼就用 `--only` 跑那幾題；改了分派規則時跑一次 `--full`。
 
 ## 7. 第二輪：檢查器和真實分派的實測（2026-12-17）
 
@@ -185,6 +188,7 @@ input 合計裡 73–78% 是讀 cache，其餘幾乎都是寫入 cache。依此�
 - 一開始的停止條件是「委派呼叫拿到第一個結果」，結果第 7 題失敗。實測平行派兩位時，Claude Code 會先執行第一個呼叫，第二個呼叫出現在第一個結果之後（3 次裡 1 次），所以被提早停掉。改成等下一則訊息開始後才停。
 - 改正後，這 5 題各跑 2 次（同時開 `--omit-claude-md`）：9/10。失敗的是第 7 題的一次，紀錄顯示主 agent 送出的兩個 Agent 呼叫都沒填 `subagent_type`，Claude Code 把兩個都當成 general-purpose 執行，是主 agent 自己的失誤。
 - token（這 5 題，每輪合計）：原樣 934k，只開 `--omit-claude-md` 774k，兩個都開 376k（−60%）。推算整套 10 題從 1.84M 降到約 1.1M。
+- 盲點：這 5 題的判定程式在主 agent 多派一位專家時也會判失敗；提早停之後，第一則委派訊息以後才多派的專家看不到。第 5、10 題專門抓「等第一位回來再派第二位」，所以不提早停，但這 5 題原本順帶能抓到的同類錯誤，開了就抓不到。查過到 2026-12-17 為止沒提早停的紀錄：這 5 題共 84 個 session，第一則委派訊息之後又多派的次數是 0。所以平常開著風險低；改了分派規則時，關掉它跑一次完整的。
 
 **build-team-check `--reuse-skill-check`**：skill 在 `apply` 之後會自己跑團隊檢查，輸出是工具本身印的，不是模型的轉述。加了這個選項，第 2b 步直接採用那次輸出（要在 `apply` 之後、而且是「all N checks passed」）；skill 沒跑或沒過時，檢查器照舊自己跑一次。實測 5 步全過，一次從 1,121,811 降到 721,874（從最初的 1.69M 算起少 57%）。
 
@@ -227,3 +231,70 @@ input 合計裡 73–78% 是讀 cache，其餘幾乎都是寫入 cache。依此�
 ### 8.5 建議 5
 
 `dispatch.ts --only` 已經實際用過：第 10 題重跑 `--only 10 --runs 3` 只開 3 個 session，照預設跑完整一次是 30 個。
+
+### 8.6 第四輪：前幾輪沒實測到的（2026-12-17）
+
+**reviewer、researcher 帶真實的唯讀 hook。** 前一輪在 `-p` 下 hook 不會執行。`omit-claude-md.ts --with-hooks` 改用 `--agents` 傳入專家，hook 就會跑（先用一個探針確認過：hook 回了「Not run yet」）。
+
+- 第一次（那一行還寫「先讀這兩個檔」）：researcher A 3/3、B 3/3；reviewer B 有 1 次沒讀到規則。它用 Bash `ls` 找 CLAUDE.md，hook 要它照抄一行沙盒指令重送，那行在 `-p` 下被權限擋掉，它就放棄了。判定程式還把這次算成通過，因為它剛好說 owner 註解「看起來不一致」。所以實際是 2/3。
+- 修正：那一行改成指定用 Read 工具讀（Read 不經過 Bash hook，而且會附上子資料夾的 CLAUDE.md），判定程式也改成 B 組沒讀 CLAUDE.md 就不算通過。
+- 修正後重跑：
+
+| | 遵守 A → B | 開工量 A → B | 任務 input 平均 A → B |
+| --- | --- | --- | --- |
+| reviewer（5 次） | 5/5 → 5/5 | 14,721 → 4,241 | 30,676 → 9,971（−67%） |
+| researcher（3 次） | 3/3 → 3/3 | 15,149 → 4,668 | 84,653 → 20,745（−75%） |
+
+帶 hook 時 A 組的 researcher 每個 Bash 指令要多走一輪，整件任務比不帶 hook 時多很多；B 組改用 Read 讀規則，不受影響，所以差距比第 8.2 節大。
+
+**寫程式的專家，新寫法重跑。** `basic` 3/3 → 3/3（任務 input 70,004 → 17,349，B 組探針兩行都回 NONE，確認沒載入 CLAUDE.md）；`subdir` 3/3 → 3/3（81,676 → 17,242）。B 組每次都用 Read 讀了 `CLAUDE.md`、`.claude/CLAUDE.md`、`web/CLAUDE.md`。
+
+**三條規則同時遵守**（`--layout multi`，長 CLAUDE.md 裡散放 owner 行、檔案第一行 `// module: web-format`、金額用具名常數 `CENTS_PER_DOLLAR`，判定三條都要對）：A 3/3、B 3/3；開工量 15,942 → 4,537，任務 input 50,744 → 18,153（−64%）。
+
+**建議 3 的品質。** Opus 當評審，拿 humanizer-tw 全文當評分規則，盲評 6 組 A（常駐）對 C（拿掉），每組前後順序對調各評一次：A 7 票、C 5 票、平手 0。C 贏的幾次，理由多半是 A 用了粗體小標或表格；A 贏的幾次，理由是 C 有否定式排比、口號式結尾、「如果你告訴我…我可以幫你」這類客服腔。樣本小，但方向是常駐比較好，所以不拿掉。
+
+**檢查器的新預設。**
+
+- `dispatch.ts --runs 1`（提早停＋區域專家不讀 CLAUDE.md）兩次：10/10、9/10。失敗的是第 10 題，主 agent 自己寫了「有先後順序，先派 api-expert，等它做完再派 web-expert」，是分派判斷的錯，發生在專家開工之前。第 10 題再跑，新預設 3/3，`--keep-claude-md` 3/3。各輪合計，第 10 題 14 次錯 2 次，有沒有開這兩個選項都出現過。
+- 第 7 題只開提早停再跑 3 次：3/3。
+- `--reuse-skill-check` 的退回路徑（skill 沒跑檢查、檢查在 `apply` 之前、檢查沒過、`apply` 沒寫成）改由 `build-team-events.ts` 的 `skillCheckAfterApply` 判斷，5 種情況有單元測試。
+- `build-team-check.ts` 用新預設跑一次（建隊產生的區域專家已經帶 `omitClaudeMd`）：5 步全過，第 2b 步採用了 skill 自己的檢查結果。
+
+### 8.7 端對端壓力測試（`tools/team-check/src/e2e.ts`）
+
+整個系統從頭跑：暫時專案裡有建隊寫好的 web-expert、api-expert，使用者請求送給真正的主 agent（使用者自己的設定、CLAUDE.md 和 model-auto-switch），reviewer、researcher 用 `--agents` 傳入，兩個版本可以同時跑。A 是改動前（專家都載入 CLAUDE.md），B 是現在。寫程式的請求開頭加「這件交給專家做。」：主 agent 兩組一樣，它自己做的那幾次量不到這次的改動。
+
+11 個情境，挑來弄壞「專家不讀 CLAUDE.md」：規則只在 `CLAUDE.local.md`、只在 `.claude/rules/`、在兩層 `@` 引入裡、在三層深的子資料夾（要新建的檔還不存在）、子資料夾推翻根目錄的規則、完全沒有 CLAUDE.md、區域專家寫給使用者看的中文（寫作規則在使用者 CLAUDE.md）、兩個區域平行各有規則、reviewer 要抓兩個資料夾的違規、researcher 的回答格式、修壞掉的測試並照規則加註記。每次用專家看不到的驗收程式判定：函式行為、專案測試、規則，中文訊息另外跑 deai-abby 的 `check_rules.py` 和中國用語清單。token 是主 session 和每位專家所有呼叫的合計，「計費 input」把寫入 cache 算 1.25 倍、讀 cache 算 0.1 倍。API 卡住或中斷（紀錄裡有 `<synthetic>` 回覆、`cut off mid-stream`、`Request interrupted`）的那次不算，自動重跑一次。
+
+### 8.8 找到的問題和修正
+
+| 輪 | 結果 | 問題和修正 |
+| --- | --- | --- |
+| 1（各 2 次） | B −34% token | `research` 兩組都搜尋不了：hook 回的沙盒指令是複合指令，`acceptEdits` 加前綴放行規則擋下。改用使用者平常的 auto mode。API 卡住 14 分鐘那次不算，加上自動偵測 |
+| 專家單獨測 | 規則只在 `CLAUDE.local.md`、`.claude/rules/`：B **0/3**、A 3/3 | e2e 裡會過，是主 agent 剛好把規則寫進委派訊息。`READ_PROJECT_RULES` 補上這兩處、`@` 引入、往上每一層的 `CLAUDE.md` 後 3/3；`.claude/rules` 有 `paths:` 只限 api/ 的規則也沒有誤用到 web/ |
+| 2（各 2 次） | 兩組 80/80，B −28% token，但每次慢 3 秒、多 0.6 次呼叫 | 專家多花 1–2 輪讀規則。改成第一則訊息就一起讀 |
+| 3、4（各 3 次） | 完成度相同或 B 少一次（`deep`），B −24～26% token，每次慢 1–4 秒 | 多出來的呼叫幾乎都在專家：reviewer、researcher 的 `ls` 要過唯讀 hook，`@` 引入和 `.claude/rules` 本來就要多一輪。只要專家還得自己讀規則，就一定比 A 多花輪數 |
+
+### 8.9 SubagentStart hook：規則在開工前就附上
+
+`global/hooks/project_rules.py` 是 SubagentStart hook：專家開工時，照 Claude Code 自己載入專案記憶的範圍收集規則檔，當成 additionalContext 交給專家。範圍是 `CLAUDE.md`、`CLAUDE.local.md`、`.claude/CLAUDE.md`、`.claude/rules/**/*.md`（標出 `paths:` 範圍）、跟著 `@` 引入（相對路徑、`~/`、防循環、程式碼裡的 `@` 不算），最後是每個子資料夾的 `CLAUDE.md`，標明只適用於哪個資料夾。最後這項比 A 組多：Claude Code 只在讀到那個資料夾的檔時才附上，要新建的檔不存在時 A 組也會漏（第 3 輪 `deep` A 錯過一次）。只給專家檔有 `omitClaudeMd: true` 的專家，其他專家照常載入 CLAUDE.md，不會重複；`PROJECT_RULES_HOOK=off` 可以關掉（實驗的 A 組用）；`PROJECT_RULES_AGENTS=a,b` 直接指定給哪些專家，用 `--agents` 傳入的專家沒有專家檔可查，實驗靠它指名。超過 40k 字元的部分只列檔名。單元測試 17 個。
+
+先用一個探針確認：`-p` 下、專案設定裡的 SubagentStart hook 會執行，設了 `omitClaudeMd` 的專家收得到它的 additionalContext。
+
+專家單獨測（各 3 次）：寫程式的專家 6 種規則位置都 3/3 對 3/3，一份 .md 都沒讀，探針裡有專案規則、沒有 humanizer-tw；reviewer、researcher 帶唯讀 hook 都 3/3 對 3/3。
+
+這一項第一次測時判定錯了：用 `reviewer-hooked` 這種名稱傳入的專家沒有專家檔，hook 認不出來，9 次都沒觸發；判定程式找的是「# 專案規則」，可是專家檔那一行自己就有這幾個字，所以沒發現，那幾次是專家照備援指示自己讀對的。改成用 `PROJECT_RULES_AGENTS` 指名、判定改找只有 hook 會寫的「由 SubagentStart hook 附上」後，用裝進使用者設定的 hook 重測（各 3 次）：B 組 9 次都收到規則、A 組 0 次；reviewer、researcher、`rules-dir` 都 3/3 對 3/3，一份 .md 都沒讀，呼叫數相同或更少，任務 token 少 64%、61%、65%。e2e 第 5 輪逐一查過紀錄，B 組 36 位專家都收到 hook 的規則，不受這個錯影響。
+
+e2e 第 5 輪（各 3 次，B 用 `--settings` 帶 hook）：
+
+| | A（改動前） | B（現在） |
+| --- | --- | --- |
+| 完成度 | 117/117，33 次全部完成 | 117/117，33 次全部完成 |
+| 計費 input | 2,096,342 | 1,470,740（−30%，11 個情境每個都降） |
+| 全部 input | 6,007,227 | 4,265,957（−29%） |
+| 每次秒數 | 44 | 43 |
+| 每次 model 呼叫 | 8.5 | 8.0 |
+
+單一情境的秒數有正有負（`copy` +4、`review` −7、`rules-dir` −6）；同一組設定在不同輪之間就差到 8 秒（A 組 `none` 30–38 秒），在雜訊範圍內。
+
+沒裝 hook 時，專家照 `READ_PROJECT_RULES` 自己讀，完成度和 A 一樣，但每次多 1–4 秒（第 3、4 輪），所以要安裝 hook 才完全達到「token 降、完成度和效率不變」。
