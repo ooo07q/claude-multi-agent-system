@@ -96,6 +96,6 @@ node "${CLAUDE_SKILL_DIR}/team.ts" check .   # 對寫好的團隊跑團隊檢查
 
 最後告訴使用者：
 
-- 新的主 agent 檔要重開 Claude Code 才生效。
+- 新的主 agent 和團隊要等 Claude Code 重新啟動才生效：這個 session 裡的主 agent 派不到剛寫入的專家（`-p` 和互動模式都實測過）。對話不必重來：輸入 `/exit`，再在同一個資料夾執行 `claude -c`，就會接回這段對話並載入新團隊。這個資料夾開過別的 session 時，改用 `claude --resume` 從清單挑。
 - 專家檔裡的 hook 要等使用者信任這個資料夾後才會執行。
 - 寫入了哪些檔。這些檔由 `team.ts` 產生，要調整就再叫用一次建隊，不要手改。
