@@ -4,7 +4,7 @@
 
 **Blocked by:** 07（委派的 token 成本）
 
-**Status:** ready-for-human
+**Status:** resolved
 
 ## 背景
 
@@ -73,7 +73,7 @@
 - **建議 1**：`team.ts` 的 `renderExpertFiles` 讓區域專家帶 `omitClaudeMd: true` 和 `READ_PROJECT_RULES`；能力型專家照常載入。已建好的團隊重新跑 `/build-team` 才會套用。
 - **建議 2**：`global/agents/reviewer.md`、`researcher.md` 加上同樣兩樣，已複製到 `~/.claude/agents/`，舊檔備份在 `~/.claude/backups/agents-20261217-043800/`。
 - `READ_PROJECT_RULES` 改成指定用 Read 工具讀（第四輪 reviewer 的失敗）。
-- **建議 3、4**：不改。
+- **建議 3、4**：不改。建議 3 的盲評是常駐 7 票、拿掉 5 票，拿掉會犧牲品質，不符合使用者「token 不能拿完成度和品質去換」的標準；使用者同意保留。
 - **檢查器預設**：`dispatch.ts` 預設提早停、區域專家不讀 CLAUDE.md（`--full`、`--keep-claude-md` 關掉）；`build-team-check.ts` 預設採用 skill 的檢查（`--rerun-check` 關掉）。
 - 文件：`token-cost.md` 第 6 節改成採用結果，`tools/team-check/README.md`、`global/README.md` 同步。
 
@@ -100,3 +100,5 @@ hook 的範圍和 Claude Code 載入專案記憶一樣，另外連子資料夾�
 安裝後查出一個判定錯誤：單獨測 reviewer、researcher（`--with-hooks`）時，hook 認不出 `reviewer-hooked` 這種沒有專家檔的名稱，9 次都沒觸發，判定卻因為專家檔裡也有「# 專案規則」而算成有附上。hook 加了 `PROJECT_RULES_AGENTS` 讓實驗指名，判定改找「由 SubagentStart hook 附上」。用全域 hook 重測：B 組 9/9 收到規則，reviewer、researcher、`rules-dir` 都 3/3 對 3/3，呼叫數相同或更少，token 少 61–65%。e2e 第 5 輪逐一核對過，B 組 36 位專家都收到規則，數字有效。
 
 ## Comments
+
+2026-12-17：完成，commit `6630f47`。採用建議 1、2 和檢查器新預設，加上專案規則 hook（已安裝）；建議 3、4 不改，建議 5 是使用習慣。端對端壓力測試第 5 輪：B 和 A 完成度相同（117/117），計費 input −30%，秒數和呼叫數都沒有變差。
