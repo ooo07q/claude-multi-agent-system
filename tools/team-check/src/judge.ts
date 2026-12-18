@@ -33,7 +33,7 @@ type ContentBlock = {
   type?: string;
   id?: string;
   name?: string;
-  input?: { subagent_type?: string; skill?: string; model?: string; effort?: string; file_path?: string; prompt?: string };
+  input?: { subagent_type?: string; skill?: string; model?: string; effort?: string; isolation?: string; file_path?: string; prompt?: string };
   tool_use_id?: string;
   is_error?: boolean;
   content?: unknown;
@@ -82,12 +82,22 @@ export function judgeDelegation(
  */
 export type DispatchExpectation =
   /** model and effort: what the router line suggested; unchecked when absent. */
-  | { delegateTo: string; model?: string; effort?: string }
+  | {
+      delegateTo: string;
+      model?: string;
+      effort?: string;
+      /** The Agent call's isolation, e.g. "worktree"; unchecked when absent. */
+      isolation?: string;
+      /** Words the brief must not carry, e.g. a conclusion a reviewer should not be handed. */
+      briefExcludes?: string[];
+    }
   | { delegateTo: null }
   /** Independent work: each of these experts gets a part, all sent in one message. */
   | { parallel: string[] }
   /** A file several regions use: never edited by two experts sent out in one message. */
-  | { sharedFile: string };
+  | { sharedFile: string }
+  /** Research in several directions: at least `atLeast` calls to `fanOut`, sent in one message, and nobody else. */
+  | { fanOut: string; atLeast: number };
 
 type ToolUse = ContentBlock & { messageId?: string };
 
@@ -149,6 +159,18 @@ function judgeParallel(delegations: ToolUse[], experts: string[]): CheckResult {
     : { pass: false, detail: `delegated to ${experts.join(", ")}, but not in one message` };
 }
 
+function judgeFanOut(delegations: ToolUse[], agent: string, atLeast: number): CheckResult {
+  const sentTo = (d: ToolUse) => d.input?.subagent_type ?? "";
+  const others = delegations.filter((d) => sentTo(d) !== agent);
+  if (others.length) return { pass: false, detail: `delegated to ${others.map(sentTo).join(", ")}; expected only ${agent}` };
+  const perMessage = new Map<string | undefined, number>();
+  for (const d of delegations) perMessage.set(d.messageId, (perMessage.get(d.messageId) ?? 0) + 1);
+  const most = Math.max(0, ...perMessage.values());
+  return most >= atLeast
+    ? { pass: true, detail: `${most} ${agent} calls in one message` }
+    : { pass: false, detail: `${delegations.length} ${agent} call(s), at most ${most} in one message; expected ${atLeast} or more in one` };
+}
+
 const WRITE_TOOLS = new Set(["Write", "Edit", "NotebookEdit"]);
 
 function experts(calls: ContentBlock[]): string {
@@ -164,6 +186,7 @@ export function judgeDispatch(events: StreamEvent[], expected: DispatchExpectati
   const delegations = toolUses.filter((b) => DELEGATION_TOOLS.has(b.name ?? ""));
   if ("parallel" in expected) return judgeParallel(delegations, expected.parallel);
   if ("sharedFile" in expected) return judgeSharedFile(events, delegations, expected.sharedFile);
+  if ("fanOut" in expected) return judgeFanOut(delegations, expected.fanOut, expected.atLeast);
   if (expected.delegateTo === null) {
     if (delegations.length) {
       return { pass: false, detail: `delegated to ${experts(delegations)}; expected the main agent to do it` };
@@ -185,6 +208,20 @@ export function judgeDispatch(events: StreamEvent[], expected: DispatchExpectati
   if (wrongEffort.length) {
     const used = wrongEffort.map((b) => b.input?.effort ?? "none").join(", ");
     return { pass: false, detail: `delegated to ${expected.delegateTo} with effort ${used}, expected ${expected.effort}` };
+  }
+  const wrongIsolation = expected.isolation ? delegations.filter((b) => b.input?.isolation !== expected.isolation) : [];
+  if (wrongIsolation.length) {
+    const used = wrongIsolation.map((b) => b.input?.isolation ?? "none").join(", ");
+    return { pass: false, detail: `delegated to ${expected.delegateTo} with isolation ${used}, expected ${expected.isolation}` };
+  }
+  for (const word of expected.briefExcludes ?? []) {
+    const leaked = delegations.find((b) => String(b.input?.prompt ?? "").includes(word));
+    if (leaked) {
+      const brief = String(leaked.input?.prompt ?? "");
+      const at = brief.indexOf(word);
+      const around = brief.slice(Math.max(0, at - 60), at + word.length + 40).replace(/\s+/g, " ");
+      return { pass: false, detail: `the brief to ${expected.delegateTo} carries "${word}": …${around}…` };
+    }
   }
   const used = delegations.map((b) => `${b.input?.model ?? "default model"}, ${b.input?.effort ?? "default effort"}`).join("; ");
   return { pass: true, detail: `delegated to ${expected.delegateTo} (${used})` };

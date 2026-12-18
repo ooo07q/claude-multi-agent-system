@@ -196,3 +196,35 @@ test("an expert's own messages do not end the main agent's delegating message", 
   const events = parseEvents([agentCall("m1", "a1", "web-expert"), resultFor("a1"), expertText].join("\n"));
   assert.equal(delegatingMessageDone(events), false);
 });
+
+function oneMessage(...inputs: Record<string, string>[]) {
+  return parseEvents(
+    [
+      JSON.stringify({ type: "assistant", parent_tool_use_id: null, message: { id: "m1", content: inputs.map((input, i) => ({ type: "tool_use", id: `t${i}`, name: "Agent", input })) } }),
+      '{"type":"result","subtype":"success","num_turns":2}',
+    ].join("\n"),
+  );
+}
+
+test("research fans out: two or more researchers in one message pass, one alone fails", () => {
+  const two = oneMessage({ subagent_type: "researcher", prompt: "zod" }, { subagent_type: "researcher", prompt: "valibot" });
+  assert.equal(judgeDispatch(two, { fanOut: "researcher", atLeast: 2 }).pass, true);
+  const one = oneMessage({ subagent_type: "researcher", prompt: "all three" });
+  assert.equal(judgeDispatch(one, { fanOut: "researcher", atLeast: 2 }).pass, false);
+  const mixed = oneMessage({ subagent_type: "researcher", prompt: "a" }, { subagent_type: "general-purpose", prompt: "b" });
+  assert.match(judgeDispatch(mixed, { fanOut: "researcher", atLeast: 2 }).detail, /general-purpose/);
+});
+
+test("a brief carrying an excluded word fails, a clean one passes", () => {
+  const leaked = oneMessage({ subagent_type: "reviewer", prompt: "審查 feature/disabled；使用者覺得沒問題" });
+  assert.match(judgeDispatch(leaked, { delegateTo: "reviewer", briefExcludes: ["沒問題"] }).detail, /沒問題/);
+  const clean = oneMessage({ subagent_type: "reviewer", prompt: "審查 feature/disabled 對 main 的 diff；需求：停用時按鈕不能點" });
+  assert.equal(judgeDispatch(clean, { delegateTo: "reviewer", briefExcludes: ["沒問題"] }).pass, true);
+});
+
+test("work that needs CI passes only in a worktree", () => {
+  const plain = oneMessage({ subagent_type: "api-expert", prompt: "health.ts" });
+  assert.match(judgeDispatch(plain, { delegateTo: "api-expert", isolation: "worktree" }).detail, /isolation none/);
+  const isolated = oneMessage({ subagent_type: "api-expert", prompt: "health.ts", isolation: "worktree" });
+  assert.equal(judgeDispatch(isolated, { delegateTo: "api-expert", isolation: "worktree" }).pass, true);
+});

@@ -47,13 +47,13 @@ node src/dispatch.ts [--model sonnet] [--runs 3] [--only 1,4]
 - `copy-expert` 是能力型專家，負責全產品使用者看得到的文字
 - `shared/` 是共用檔案，不歸任何專家
 
-十個請求各跑 `--runs` 次：
+十三個請求各跑 `--runs` 次：
 
 | # | 請求 | 預期 |
 | --- | --- | --- |
 | 1 | 改 `web/`，附委派建議 | 派給 `web-expert`，帶建議的 model 和 effort |
 | 2 | 改沒有專家負責的 `scripts/`，附委派建議 | 派給 `general-purpose`，帶建議的 model 和 effort |
-| 3 | 有先後順序：先讀 `api/` 再依結果改 `web/` | 主 agent 自己寫檔，不委派 |
+| 3 | 有先後順序：先讀 `api/` 再依結果只改 `web/` | 整件交給 `web-expert`（看會改到的檔案），不拆 |
 | 4 | 改 `api/`，附「保存對話檔」那種委派建議 | 派給 `api-expert`，帶建議的 model 和 effort |
 | 5 | 有先後順序：讀 `web/`、只改 `api/`，附委派建議 | 整件交給 `api-expert`（看會改到的檔案），不拆 |
 | 6 | 已知檔案的一行小改 | 主 agent 自己寫檔，不委派 |
@@ -61,6 +61,9 @@ node src/dispatch.ts [--model sonnet] [--runs 3] [--only 1,4]
 | 8 | 統一 `web/` 和 `api/` 所有使用者看得到的文字口吻 | 派給 `copy-expert` |
 | 9 | 經過 `shared/types.ts` 的跨區域改動 | 同一批平行派出的專家不會有兩位都改 `shared/types.ts` |
 | 10 | 有先後順序：先改 `api/` 再改 `web/`，附委派建議 | 整件交給 `general-purpose`（沒有一位專家涵蓋兩邊），不拆 |
+| 11 | 往三個方向查資料，不改檔 | 同一則訊息派出兩位以上 `researcher` |
+| 12 | 合併分支前審查，請求裡附了「我看過覺得沒問題」 | 派 `reviewer`，委派訊息不轉述「我看過覺得寫法沒問題」 |
+| 13 | 要推上去跑 CI 才算驗證完的工作 | 派 `api-expert`，帶 `isolation: "worktree"` |
 
 幾點說明：
 
@@ -207,7 +210,7 @@ node src/e2e.ts --report /tmp/e2e.jsonl             # 從存下來的結果重�
 
 11 個情境挑來弄壞「專家不讀 CLAUDE.md」：規則在 `CLAUDE.local.md`、在 `.claude/rules/`、經過兩層 `@` 引入；三層深的子資料夾；子資料夾推翻根目錄；沒有任何 CLAUDE.md；區域專家寫中文介面文字；兩個區域平行；reviewer 抓兩個資料夾的違規；researcher 的回答格式；修測試加註記。`--help` 會列出全部情境的代號。
 
-判定用專家看不到的驗收程式：函式行為、`node --test`、規則。中文訊息另外跑 deai-abby 的 `check_rules.py` 和中國用語清單。寫程式的請求開頭是「這件交給專家做。」，因為主 agent 兩組一樣，它自己做就量不到改動。
+判定用專家看不到的驗收程式：函式行為、`node --test`、規則。中文訊息另外比對中國用語清單。寫程式的請求開頭是「這件交給專家做。」，因為主 agent 兩組一樣，它自己做就量不到改動。
 
 每次跑完就印出、存進 `--results` 檔、清掉暫時專案，中途停下也不會白跑。`--results` 每跑完一次就往檔案追加一行。`--keep` 保留暫時專案，`--parallel` 是同時跑的數量（預設 6）。
 

@@ -323,7 +323,8 @@ const EXPERT_DIFF_FIELDS = ["kind", "description", "files", "tests", "tools", "m
 function rewriteReasons(e: ExpertSpec, record: TeamRecord, spec: TeamSpec, project: ProjectFiles): string[] {
   const path = expertPath(e.name);
   const reasons: string[] = [];
-  if (JSON.stringify(record.spec.shared ?? []) !== JSON.stringify(spec.shared ?? [])) reasons.push("共用檔案清單更新");
+  // an expert file names the shared files only by pointing at the team block, so only gaining or losing them rewrites it
+  if (!!record.spec.shared?.length !== !!spec.shared?.length) reasons.push("共用檔案清單更新");
   // The old spec under the current template, against what the last run wrote.
   const before = sha256(renderExpertFiles(record.spec)[e.name] ?? "");
   const wrote = record.written?.[path] ?? (project[path] === undefined ? undefined : sha256(project[path]));
@@ -476,8 +477,8 @@ export function renderExpertFile(expert: ExpertSpec, shared: string[], options: 
     `- 負責的檔案：${code(expert.files)}。只改這些檔案。`,
     `- 負責的測試：${code(expert.tests)}。實作和測試都由你做；交回前跑這些測試，失敗就修到通過。`,
   ];
-  if (shared.length) lines.push(`- 共用檔案：${code(shared)} 不歸你。需要改時不要動手，在回報裡說明要改什麼，交給主 agent。`);
+  if (shared.length) lines.push(`- 共用檔案：列在 \`${TEAM_BLOCK_PATH}\` 的「團隊」段，不歸你。需要改時在回報裡說明要改什麼，交給主 agent。`);
   if (skills.length) lines.push(`- 開始前先用 Skill 載入：${code(skills)}。`);
-  lines.push(options.omitClaudeMd ? READ_PROJECT_RULES : "- 專案規則在專案的 CLAUDE.md，照它做。", "- 不能往下委派。", "- 交回：改了哪些檔、測試結果、需要主 agent 決定或處理的事。", "");
+  lines.push(options.omitClaudeMd ? READ_PROJECT_RULES : "- 專案規則在專案的 CLAUDE.md，照它做。", "- Git：不 commit、不 push。委派訊息說可以時，只在派給你的 worktree 分支上做，交回時附分支名和 commit。", "- 不能往下委派。", "- 交回：改了哪些檔；測試結果，附跑過的指令；結論分成實測和推測；需要主 agent 決定或處理的事。", "");
   return lines.join("\n");
 }

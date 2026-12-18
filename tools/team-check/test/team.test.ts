@@ -47,10 +47,11 @@ test("each region expert file states its scope, files and tests, with minimal to
       "- 範圍：區域專家，負責 web/ 的實作與測試。",
       "- 負責的檔案：`web/**`。只改這些檔案。",
       "- 負責的測試：`web/**/*.test.tsx`、`npm test -- web`。實作和測試都由你做；交回前跑這些測試，失敗就修到通過。",
-      "- 共用檔案：`shared/**` 不歸你。需要改時不要動手，在回報裡說明要改什麼，交給主 agent。",
+      "- 共用檔案：列在 `.claude/CLAUDE.md` 的「團隊」段，不歸你。需要改時在回報裡說明要改什麼，交給主 agent。",
       READ_PROJECT_RULES,
+      "- Git：不 commit、不 push。委派訊息說可以時，只在派給你的 worktree 分支上做，交回時附分支名和 commit。",
       "- 不能往下委派。",
-      "- 交回：改了哪些檔、測試結果、需要主 agent 決定或處理的事。",
+      "- 交回：改了哪些檔；測試結果，附跑過的指令；結論分成實測和推測；需要主 agent 決定或處理的事。",
       "",
     ].join("\n"),
   );
@@ -138,12 +139,12 @@ test("a user-level agent the project overrides is counted once, as the project v
 });
 
 test("an expert can ask for Haiku, its own tools and skills to load", () => {
-  const writer = { ...WEB, name: "copy-expert", kind: "capability", tools: ["Read", "Edit"], model: "haiku", skills: ["deai-abby"] };
+  const writer = { ...WEB, name: "copy-expert", kind: "capability", tools: ["Read", "Edit"], model: "haiku", skills: ["writing-skills:humanizer-tw"] };
   const file = planTeam({}, { experts: [writer] }, TOOL_LIST).writes[".claude/agents/copy-expert.md"]!;
   assert.match(file, /^tools: Read, Edit, Skill$/m);
   assert.match(file, /^model: haiku$/m);
   assert.match(file, /^你是 copy-expert，這個專案的能力型專家。$/m);
-  assert.match(file, /^- 開始前先用 Skill 載入：`deai-abby`。$/m);
+  assert.match(file, /^- 開始前先用 Skill 載入：`writing-skills:humanizer-tw`。$/m);
   assert.doesNotMatch(file, /共用檔案/);
 });
 
@@ -180,13 +181,13 @@ test("re-running proposes a diff: kept experts unchanged, new ones added, droppe
   const before = { experts: [WEB, API], shared: ["shared/**"] };
   const after = { experts: [WEB, { ...API, tests: ["npm test -- api", "api/**/*.test.ts"] }, MOBILE], shared: ["shared/**", "package.json"] };
   const plan = planTeam(built(before), after, TOOL_LIST);
-  assert.match(plan.summary, /^~ web-expert（區域專家，sonnet）：共用檔案清單更新$/m);
-  assert.match(plan.summary, /^ {4}\+ - 共用檔案：`shared\/\*\*`、`package.json` 不歸你。/m);
+  // the expert files point at the team block, so a longer shared list leaves web-expert's file as it was
+  assert.match(plan.summary, /^= web-expert 不變$/m);
   assert.match(plan.summary, /^~ api-expert（區域專家，sonnet）：改了 tests$/m);
   assert.match(plan.summary, /^\+ mobile-expert（區域專家，sonnet）/m);
   assert.match(plan.summary, /^共用檔案（不歸任何專家）：`shared\/\*\*`、`package.json`（新增 `package.json`）$/m);
-  // web-expert's spec is unchanged, but its file lists the shared files, so it is rewritten.
-  assert.match(plan.writes[".claude/agents/web-expert.md"]!, /`package.json`/);
+  assert.ok(!(".claude/agents/web-expert.md" in plan.writes), "the shared list lives in the team block only");
+  assert.match(plan.writes[".claude/CLAUDE.md"]!, /`package.json`/);
   assert.ok(".claude/agents/mobile-expert.md" in plan.writes);
   assert.ok(".claude/agents/api-expert.md" in plan.writes);
 

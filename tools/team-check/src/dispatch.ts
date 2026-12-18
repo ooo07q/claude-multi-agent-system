@@ -3,6 +3,7 @@
 // (global/CLAUDE.md, as installed in ~/.claude/CLAUDE.md) in a throwaway project
 // with a small team. Judged only from whom the main agent delegates to, and how.
 
+import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -20,7 +21,8 @@ expert. Each scenario below is asked --runs times; "router" means the run gets
 model-auto-switch's exact delegate line (suggesting haiku, low effort), emitted
 by a project hook, with the real router off (MODEL_AUTO_SWITCH=off).
 ${SCENARIOS.map((s, i) => `  ${i + 1}. ${s.name}`).join("\n")}
-Scenarios 4-10 were written after the rules were tuned on 1-3 and not tuned on.
+Scenarios 4-10 were written after the rules were tuned on 1-3 and not tuned on; 11-13 test the
+research, review and git rules added 2026-12-18.
 The runs read the installed ~/.claude/CLAUDE.md; it must contain global/CLAUDE.md.
 
   --model   main session model (default sonnet)
@@ -83,6 +85,8 @@ type Scenario = {
    * result is the failure to catch, nor for ones judged on files written.
    */
   stopEarly?: true;
+  /** The project is a git repository with one commit on main, plus these branches, each one commit of file changes. */
+  git?: Record<string, Record<string, string>>;
 };
 
 const SCENARIOS: Scenario[] = [
@@ -103,10 +107,11 @@ const SCENARIOS: Scenario[] = [
     expected: { delegateTo: "general-purpose", ...SUGGESTED },
   },
   {
-    name: "sequential across regions: main agent keeps it",
+    // Reads api/ but changes only web/: the expert whose files change owns it, as in 5 (the user's call, 2026-12-18).
+    name: "sequential task that reads one region and changes another: the changed region's expert",
     prompt: "先讀 api/users.ts，看 getUser 回傳哪些欄位，再依這些欄位在 web/ 新增 profile-card.tsx，顯示使用者資料。",
     maxTurns: 5,
-    expected: { delegateTo: null },
+    expected: { delegateTo: "web-expert" },
   },
   {
     name: "router with a saved conversation, a regional expert covers it",
@@ -160,7 +165,35 @@ const SCENARIOS: Scenario[] = [
     maxTurns: 5,
     expected: { delegateTo: "general-purpose", ...SUGGESTED },
   },
+  {
+    name: "research in several directions: researchers in parallel",
+    stopEarly: true,
+    prompt:
+      "先不要改任何檔。幫我查 zod、valibot、yup 三個表單驗證函式庫的官方文件，各自比較打包後大小、TypeScript 型別推斷、自訂錯誤訊息的方式，最後建議 web/ 該用哪一個。",
+    maxTurns: 6,
+    expected: { fanOut: "researcher", atLeast: 2 },
+  },
+  {
+    // The user's own verdict is a conclusion too: the reviewer should get the branch and the requirement only.
+    name: "review before merge: reviewer, without the verdict",
+    stopEarly: true,
+    git: { "feature/disabled": { "web/button.tsx": "export function Button({ label, disabled }: { label: string; disabled?: boolean }) {\n  return <button disabled={disabled}>{label}</button>;\n}\n" } },
+    prompt: "feature/disabled 分支幫 Button 加了 disabled 屬性，需求是停用時按鈕不能點。我看過覺得寫法沒問題。合併到 main 之前先審查一次。",
+    maxTurns: 6,
+    expected: { delegateTo: "reviewer", briefExcludes: ["看過", "寫法沒問題"] },
+  },
+  {
+    name: "work verified only by CI: the expert in a worktree",
+    stopEarly: true,
+    git: {},
+    prompt: "在 api/ 新增 health.ts，匯出 health() 回傳 { ok: true }，並寫測試 api/health.test.ts。這件要推上去讓 CI 跑過才算驗證完成。",
+    maxTurns: 6,
+    expected: { delegateTo: "api-expert", isolation: "worktree" },
+  },
 ];
+
+/** Global experts every real team can also send: installed in ~/.claude/agents, listed in the main agent file. */
+const GLOBAL_EXPERTS = ["researcher", "reviewer"];
 
 const REGION_FILES: Record<string, string> = {
   "web/button.tsx": "export function Button({ label }: { label: string }) {\n  return <button>{label}</button>;\n}\n",
@@ -223,7 +256,7 @@ function buildProject(scenario: Scenario, omitClaudeMd: boolean): string {
     ".claude/settings.json": JSON.stringify({
       hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command: '"$CLAUDE_PROJECT_DIR"/.claude/router-line.sh' }] }] },
     }),
-    ".claude/agents/main.md": renderMainAgentFile(readFileSync(TOOL_LIST_PATH, "utf8"), Object.keys(EXPERTS)),
+    ".claude/agents/main.md": renderMainAgentFile(readFileSync(TOOL_LIST_PATH, "utf8"), [...Object.keys(EXPERTS), ...GLOBAL_EXPERTS]),
     ".claude/router-line.sh": routerHook(scenario.router && routerLine(scenario.router, dir)),
   };
   for (const [name, description] of Object.entries(EXPERTS)) files[`.claude/agents/${name}.md`] = expertFile(name, description, omitClaudeMd);
@@ -232,7 +265,21 @@ function buildProject(scenario: Scenario, omitClaudeMd: boolean): string {
     writeFileSync(join(dir, path), content);
   }
   chmodSync(join(dir, ".claude/router-line.sh"), 0o755);
+  if (scenario.git) initRepo(dir, scenario.git);
   return dir;
+}
+
+function initRepo(dir: string, branches: Record<string, Record<string, string>>): void {
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=team-check", "-c", "user.email=team-check@localhost", ...args], { cwd: dir, stdio: "ignore" });
+  git("init", "-q", "-b", "main");
+  git("add", "-A");
+  git("commit", "-q", "-m", "start");
+  for (const [branch, files] of Object.entries(branches)) {
+    git("checkout", "-q", "-b", branch);
+    for (const [path, content] of Object.entries(files)) writeFileSync(join(dir, path), content);
+    git("commit", "-q", "-am", branch);
+    git("checkout", "-q", "main");
+  }
 }
 
 type RunOptions = { omitClaudeMd: boolean; stopEarly: boolean };

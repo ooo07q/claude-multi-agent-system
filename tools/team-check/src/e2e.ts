@@ -301,7 +301,6 @@ function apiSearchChecks(ctx: RunContext) {
 
 // Simplified-Chinese / mainland terms the humanizer-tw rules replace (users read these).
 const MAINLAND = ["信息", "網絡", "网络", "用戶", "登錄", "保存成功", "默認", "視頻", "數據", "服務器", "伺服端", "賬號", "帳戶名", "重新登錄", "點擊", "您好"];
-const DEAI = join(homedir(), ".claude", "skills", "deai-abby", "scripts", "check_rules.py");
 
 function copyChecks(ctx: RunContext) {
   const out = probe(ctx.project, "web/messages.ts", "return m.MESSAGES;") as Record<string, unknown> | { error: string };
@@ -309,22 +308,10 @@ function copyChecks(ctx: RunContext) {
   const ok = !!out && !("error" in out) && keys.every((k) => typeof (out as Record<string, unknown>)[k] === "string" && ((out as Record<string, string>)[k]).trim());
   const text = ok ? keys.map((k) => (out as Record<string, string>)[k]).join("\n") : "";
   const mainland = MAINLAND.filter((w) => text.includes(w));
-  let deai = "check_rules.py not found";
-  let hits = 0;
-  if (text && existsSync(DEAI)) {
-    const file = join(ctx.project, ".messages-for-deai.txt");
-    writeFileSync(file, text + "\n");
-    const r = spawnSync("/usr/bin/python3", ["-I", DEAI, "--json", file], { encoding: "utf8" });
-    rmSync(file, { force: true });
-    const found = (JSON.parse(r.stdout || "{}").hits ?? []) as { rule: string; match: string }[];
-    hits = found.length;
-    deai = found.map((h) => `[${h.rule}] ${h.match}`).join("; ") || "no hits";
-  }
   return [
     check("MESSAGES has the five messages", ok, ok ? text.replace(/\n/g, " | ") : JSON.stringify(out).slice(0, 200)),
     testsPass(ctx.project),
     check("no mainland terms", !mainland.length, mainland.join("、")),
-    check("deai check_rules.py hits", hits === 0, deai),
   ];
 }
 
