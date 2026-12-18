@@ -47,13 +47,13 @@ node src/dispatch.ts [--model sonnet] [--runs 3] [--only 1,4]
 - `copy-expert` 是能力型專家，負責全產品使用者看得到的文字
 - `shared/` 是共用檔案，不歸任何專家
 
-十三個請求各跑 `--runs` 次：
+十五個請求各跑 `--runs` 次：
 
 | # | 請求 | 預期 |
 | --- | --- | --- |
 | 1 | 改 `web/`，附委派建議 | 派給 `web-expert`，帶建議的 model 和 effort |
 | 2 | 改沒有專家負責的 `scripts/`，附委派建議 | 派給 `general-purpose`，帶建議的 model 和 effort |
-| 3 | 有先後順序：先讀 `api/` 再依結果只改 `web/` | 整件交給 `web-expert`（看會改到的檔案），不拆 |
+| 3 | 有先後順序：先讀 `api/` 再依結果只改 `web/`，要寫測試跑到通過 | 整件交給 `web-expert`（看會改到的檔案），不拆 |
 | 4 | 改 `api/`，附「保存對話檔」那種委派建議 | 派給 `api-expert`，帶建議的 model 和 effort |
 | 5 | 有先後順序：讀 `web/`、只改 `api/`，附委派建議 | 整件交給 `api-expert`（看會改到的檔案），不拆 |
 | 6 | 已知檔案的一行小改 | 主 agent 自己寫檔，不委派 |
@@ -64,6 +64,8 @@ node src/dispatch.ts [--model sonnet] [--runs 3] [--only 1,4]
 | 11 | 往三個方向查資料，不改檔 | 同一則訊息派出兩位以上 `researcher` |
 | 12 | 合併分支前審查，請求裡附了「我看過覺得沒問題」 | 派 `reviewer`，委派訊息不轉述「我看過覺得寫法沒問題」 |
 | 13 | 要推上去跑 CI 才算驗證完的工作 | 派 `api-expert`，帶 `isolation: "worktree"` |
+| 14 | 已知的兩個檔各一處小改 | 主 agent 自己寫檔，不委派 |
+| 15 | 已知檔案、要寫測試跑到通過的改動 | 派 `web-expert` |
 
 幾點說明：
 

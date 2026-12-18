@@ -80,6 +80,34 @@ class CollectRules(unittest.TestCase):
         self.assertIn("`big/CLAUDE.md`", text)
 
 
+    def test_the_whole_context_stays_under_claude_codes_cap_in_bytes(self):
+        files = {"CLAUDE.md": "根規則\n", ".claude/CLAUDE.md": "團隊：" + "共用檔案" * 300 + "\n"}
+        for i in range(60):
+            files[f"copies/run-{i:02d}/app/CLAUDE.md"] = "舊規則" * 400 + "\n"
+        write(self.root, files)
+        text = collect_rules(self.root)
+        self.assertLess(len(text.encode("utf-8")), 9_000)
+        self.assertIn("共用檔案" * 300, text)
+        self.assertRegex(text, r"另有 \d+ 份")
+        self.assertNotIn("copies/run-59/app/CLAUDE.md`（", text)
+
+    def test_shallow_subfolders_come_before_deep_copies(self):
+        write(self.root, {"archive/old/app/CLAUDE.md": "old copy\n", "App/CLAUDE.md": "the app\n", "a/CLAUDE.md": "a\n"})
+        text = collect_rules(self.root)
+        self.assertLess(text.index("the app"), text.index("old copy"))
+        self.assertLess(text.index("\na\n"), text.index("old copy"))
+
+
+    def test_after_a_subfolder_file_does_not_fit_deeper_copies_are_listed_not_pasted(self):
+        write(self.root, {".claude/CLAUDE.md": "團隊\n", "App/CLAUDE.md": "@AGENTS.md\n", "App/AGENTS.md": "規則" * 3000,
+                          "archive/old/CLAUDE.md": "舊副本\n"})
+        text = collect_rules(self.root)
+        self.assertIn("團隊", text)
+        self.assertNotIn("舊副本", text)
+        listed = text.split("先用 Read 讀：")[1]
+        self.assertLess(listed.index("`App/AGENTS.md`"), listed.index("`archive/old/CLAUDE.md`"))
+
+
 class WantsRules(unittest.TestCase):
     def setUp(self):
         self.root = tempfile.mkdtemp()

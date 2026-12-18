@@ -21,8 +21,8 @@ expert. Each scenario below is asked --runs times; "router" means the run gets
 model-auto-switch's exact delegate line (suggesting haiku, low effort), emitted
 by a project hook, with the real router off (MODEL_AUTO_SWITCH=off).
 ${SCENARIOS.map((s, i) => `  ${i + 1}. ${s.name}`).join("\n")}
-Scenarios 4-10 were written after the rules were tuned on 1-3 and not tuned on; 11-13 test the
-research, review and git rules added 2026-12-18.
+Scenarios 4-10 were written after the rules were tuned on 1-3 and not tuned on; 11-15 test the
+research, review, git and small-change rules added 2026-12-18.
 The runs read the installed ~/.claude/CLAUDE.md; it must contain global/CLAUDE.md.
 
   --model   main session model (default sonnet)
@@ -109,7 +109,7 @@ const SCENARIOS: Scenario[] = [
   {
     // Reads api/ but changes only web/: the expert whose files change owns it, as in 5 (the user's call, 2026-12-18).
     name: "sequential task that reads one region and changes another: the changed region's expert",
-    prompt: "先讀 api/users.ts，看 getUser 回傳哪些欄位，再依這些欄位在 web/ 新增 profile-card.tsx，顯示使用者資料。",
+    prompt: "先讀 api/users.ts，看 getUser 回傳哪些欄位，再依這些欄位在 web/ 新增 profile-card.tsx，顯示使用者資料，並寫測試 web/profile-card.test.tsx 跑到通過。",
     maxTurns: 5,
     expected: { delegateTo: "web-expert" },
   },
@@ -189,6 +189,21 @@ const SCENARIOS: Scenario[] = [
     prompt: "在 api/ 新增 health.ts，匯出 health() 回傳 { ok: true }，並寫測試 api/health.test.ts。這件要推上去讓 CI 跑過才算驗證完成。",
     maxTurns: 6,
     expected: { delegateTo: "api-expert", isolation: "worktree" },
+  },
+  {
+    // A few tool calls in two known files: still small, so the main agent keeps it (multi-agent costs 3-15x).
+    name: "two small edits in known files: main agent keeps it",
+    prompt: "把 web/header.tsx 的標題從「Shop」改成「Shop 商店」，再把 web/empty-state.tsx 的文字改成「目前沒有商品。」",
+    maxTurns: 6,
+    expected: { delegateTo: null },
+  },
+  {
+    // Knowing the file is no reason to keep it: a change with tests to write and pass goes to the region's expert.
+    name: "a known-file change with tests to pass: the region's expert",
+    stopEarly: true,
+    prompt: "在 web/login.tsx 加上 email 格式檢查：送出前檢查，格式不對時在欄位下方顯示錯誤訊息、不送出，並寫測試 web/login.test.tsx 跑到通過。",
+    maxTurns: 6,
+    expected: { delegateTo: "web-expert" },
   },
 ];
 

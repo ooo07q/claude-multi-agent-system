@@ -8,8 +8,9 @@ them as additionalContext. Experts that load CLAUDE.md themselves get nothing.
 
 Collected, in order: CLAUDE.md, CLAUDE.local.md, .claude/CLAUDE.md, .claude/rules/**/*.md
 (with their paths: scope), each with its @imports followed, then every CLAUDE.md in a
-subfolder (Claude Code attaches those only when a file there is read, so a file that does
-not exist yet would miss them).
+subfolder, shallowest first (Claude Code attaches those only when a file there is read, so a
+file that does not exist yet would miss them). What does not fit under LIMIT is listed by path
+for the expert to Read when it works in that folder.
 
 Usage (settings.json):
   "SubagentStart": [{"hooks": [{"type": "command",
@@ -31,7 +32,11 @@ ROOT_FILES = ["CLAUDE.md", "CLAUDE.local.md", os.path.join(".claude", "CLAUDE.md
 SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "dist", "build", "target", "__pycache__", ".next"}
 MAX_DEPTH = 8
 MAX_IMPORT_DEPTH = 5
-LIMIT = 40_000
+# Claude Code replaces hook context over about 10 KB (UTF-8 bytes, so a Chinese character counts 3) with a 2 KB
+# preview, so the rules pasted here stay under LIMIT bytes and the list of files left out names at most LISTED of them:
+# the whole context stays under 9 KB.
+LIMIT = 7_500
+LISTED = 8
 HEADER = "# 專案規則\n\n以下是這個專案的規則檔，由 SubagentStart hook 附上（你沒有載入 CLAUDE.md）。照這些規則做，不用再讀這些檔。\n"
 
 
@@ -74,21 +79,29 @@ def rule_files(root):
         for name in sorted(filenames):
             if name.endswith(".md"):
                 out.append((os.path.join(dirpath, name), "rules"))
+    subfolders = []
     for dirpath, dirnames, filenames in os.walk(root):
         rel = os.path.relpath(dirpath, root)
         depth = 0 if rel == "." else rel.count(os.sep) + 1
         dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".") and depth < MAX_DEPTH)
         if rel != "." and "CLAUDE.md" in filenames:
-            out.append((os.path.join(dirpath, "CLAUDE.md"), "subfolder"))
+            subfolders.append((depth, rel))
+    # shallowest first: when the budget runs out, what is left out is the deep copies (archives, test results)
+    out += [(os.path.join(root, rel, "CLAUDE.md"), "subfolder") for _, rel in sorted(subfolders)]
     return out
+
+
+def size_of(text):
+    return len(text.encode("utf-8"))
 
 
 def collect_rules(root, home=None, limit=LIMIT):
     home = home or os.path.expanduser("~")
     sections, skipped, seen, size = [], [], set(), 0
+    full = False  # once a subfolder file does not fit, deeper ones are listed too, so the list starts with what matters most
 
-    def add(path, note, depth):
-        nonlocal size
+    def add(path, note, depth, skip=False):
+        nonlocal size, full
         path = os.path.normpath(path)
         if path in seen or depth > MAX_IMPORT_DEPTH:
             return
@@ -106,14 +119,17 @@ def collect_rules(root, home=None, limit=LIMIT):
                 scope = "（只適用於符合 " + "、".join(f"`{p}`" for p in paths) + " 的檔）"
         elif note and note.startswith("import:"):
             scope = f"（由 `{note[7:]}` 引入）"
-        body = text.strip()
-        if size + len(body) > limit:
+        section = f"## `{rel}`{scope}\n\n{text.strip()}\n"
+        in_subfolder = note == "subfolder" or (note or "").startswith("import:") and os.sep in rel
+        if skip or (full and in_subfolder) or size + size_of(section) > limit:
             skipped.append(rel)
+            skip = True
+            full = full or in_subfolder
         else:
-            size += len(body)
-            sections.append(f"## `{rel}`{scope}\n\n{body}\n")
+            size += size_of(section)
+            sections.append(section)
         for imported in imports(text, os.path.dirname(path), home):
-            add(imported, f"import:{rel}", depth + 1)
+            add(imported, f"import:{rel}", depth + 1, skip)
 
     for path, note in rule_files(root):
         add(path, note, 0)
@@ -121,7 +137,10 @@ def collect_rules(root, home=None, limit=LIMIT):
         return HEADER + "\n這個專案沒有 CLAUDE.md、CLAUDE.local.md 或 .claude/rules 規則檔。\n"
     tail = ""
     if skipped:
-        tail = "\n太長沒有附上的規則檔（需要時用 Read 讀）：" + "、".join(f"`{p}`" for p in skipped) + "\n"
+        tail = "\n太長沒有附上的規則檔，處理到它們所在資料夾的檔時，先用 Read 讀：" + "、".join(f"`{p}`" for p in skipped[:LISTED])
+        if len(skipped) > LISTED:
+            tail += f"；另有 {len(skipped) - LISTED} 份更深的子資料夾 CLAUDE.md，同樣在處理那個資料夾的檔時再讀"
+        tail += "\n"
     return HEADER + "\n" + "\n".join(sections) + tail
 
 

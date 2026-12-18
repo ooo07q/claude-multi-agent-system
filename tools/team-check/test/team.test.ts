@@ -47,7 +47,7 @@ test("each region expert file states its scope, files and tests, with minimal to
       "- 範圍：區域專家，負責 web/ 的實作與測試。",
       "- 負責的檔案：`web/**`。只改這些檔案。",
       "- 負責的測試：`web/**/*.test.tsx`、`npm test -- web`。實作和測試都由你做；交回前跑這些測試，失敗就修到通過。",
-      "- 共用檔案：列在 `.claude/CLAUDE.md` 的「團隊」段，不歸你。需要改時在回報裡說明要改什麼，交給主 agent。",
+      "- 共用檔案：列在 `.claude/CLAUDE.md` 的「團隊」段，不歸你，委派訊息明說這次可以改的除外。其他需要改的，在回報裡說明要改什麼，交給主 agent。",
       READ_PROJECT_RULES,
       "- Git：不 commit、不 push。委派訊息說可以時，只在派給你的 worktree 分支上做，交回時附分支名和 commit。",
       "- 不能往下委派。",
