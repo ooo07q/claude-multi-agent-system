@@ -50,3 +50,51 @@
 - 安裝：`install-dispatch.ts` 換掉 `~/.claude/CLAUDE.md` 標記之間那段，備份在 `~/.claude/backups/CLAUDE.md.before-install-dispatch-2026-12-17T20-15-37-282Z`；`install-status` 11 項都是 ok。
 - 用裝好的版本確認（量測時規則放在系統提示，裝好後在 CLAUDE.md，位置不同）：一般模式跑 research、review 各 3 次，parallel、deep 各 1 次，兩組的主 agent 都讀裝好的規則。檢查全過，派到背景的專家 A 0/9、B 0/9，主 agent 每次 2.6 次呼叫（安裝前 3.1）。這一輪 A、B 比的是專家要不要讀 CLAUDE.md，跟分派規則無關。
 - commit：`64a9567`（待做四項）、`9c109aa`（說明文件重寫）、`11d71de`（分派規則、`--dispatch-diff`、review 判定）。
+
+2026-12-18：更正，主要那一項在互動模式沒有達成，重新打開。
+
+- 上面的 e2e 和安裝後的確認都用 `claude -p` 跑。`-p` 的 Agent 工具有 `run_in_background` 參數，帶 `false` 會同步跑，所以量得到 11/36 → 0/36。
+- 互動模式的 Agent 工具沒有這個參數，專家一律在背景跑，主 agent 派出後只能先結束這一輪，等完成通知再接著回答。證據：本機所有專家的 meta 檔，互動 session 派出的專家除了 web-fetch，`requestShape` 全是 `background`（11 月底到現在幾百次，包括規則裝好之後）；這個 session 帶了 `run_in_background: false` 的幾次也一樣在背景跑；用 `expect` 開互動 session 實測，Haiku 主 agent 派出後回「still running in background」。
+- 所以「等專家交回」第一條在互動模式做不到。規則沒有壞處（`-p` 的檢查全過），但對日常使用沒有幫助。結案時沒發現，是因為量測只涵蓋 `-p`。
+- 待做：查有沒有設定能讓互動模式同步跑專家。有的話用 `expect` 在互動模式量；沒有的話，把規則改成兩種模式都適用的寫法，並讓 e2e 能涵蓋互動模式或在報表註明只量 `-p`。
+
+2026-12-18：找到互動模式的開關，量完，等使用者決定要不要裝。
+
+- 開關：環境變數 `CLAUDE_CODE_FORK_SUBAGENT=0` 關掉 fork 模式（文件 sub-agents 頁「Let Claude wait for a subagent」）。關掉後互動模式的 Agent 工具才有 `run_in_background`，帶 `false` 會同步跑。代價是不能再派 `fork`。
+- 量法：用 `expect` 開真正的互動 session（Haiku 主 agent、裝好的全域設定），用 `--settings` 只給測試程序掛 hook，把工具呼叫、專家開始和結束、每輪結束寫進記錄檔（互動 session 在暫存資料夾不會寫主對話紀錄）。三個情境（research、review、parallel）各 3 次，兩組共 18 次。
+
+| 情境 | 組 | 第一輪就答對 | 最後答對 | 答對秒數（中位數） | 輪數 | 背景專家 / 派出 |
+| --- | --- | --- | --- | --- | --- | --- |
+| research | fork 開 | 0/3 | 3/3 | 22.4 | 2.0 | 3/3 |
+| research | fork 關 | 3/3 | 3/3 | 22.5 | 1.0 | 0/3 |
+| review | fork 開 | 1/3 | 3/3 | 44.9 | 1.7 | 2/2 |
+| review | fork 關 | 3/3 | 3/3 | 30.6 | 1.0 | 0/3 |
+| parallel | fork 開 | 0/3 | 3/3 | 26.4 | 3.0 | 6/6 |
+| parallel | fork 關 | 3/3 | 3/3 | 35.3 | 1.0 | 0/6 |
+
+- fork 開著時，research 三次主 agent 派出後都自己再 Read 一次專家正在讀的檔；review 有一次沒派專家（那次第一輪答對）。fork 關掉後每一題都在第一輪答完，不用等完成通知再開一輪。
+- 代價實測：專家跑約 50 秒時插一句話。fork 開著約 4 秒就回；fork 關掉要等專家跑完（59 秒）才回；fork 關掉但按 Ctrl+B，那位專家改到背景，插話 4 秒就回。
+
+2026-12-18：補量 token。用 Claude Code 內建的 OpenTelemetry 用量回報（`CLAUDE_CODE_ENABLE_TELEMETRY=1`，送到本機的接收程式，只套用在測試程序），同樣三個情境各 3 次，兩組共 18 次。計費 input = input + 1.25×cache 寫入 + 0.1×cache 讀取，每次的平均：
+
+| 情境 | 組 | 主 agent 請求數 | 主 agent 計費 input | 專家計費 input | 第一輪就答對 |
+| --- | --- | --- | --- | --- | --- |
+| research | fork 開 | 3.3 | 38,793 | 7,074 | 0/3 |
+| research | fork 關 | 2.3 | 32,808（−15%） | 4,939 | 3/3 |
+| review | fork 開 | 5.7 | 47,633 | 6,215 | 1/3 |
+| review | fork 關 | 4.3 | 40,104（−16%） | 7,816 | 3/3 |
+| parallel | fork 開 | 4.3 | 45,777 | 14,437 | 0/3 |
+| parallel | fork 關 | 2.3 | 34,820（−24%） | 28,658 | 3/3 |
+
+- 主 agent 的計費 input 每個情境都少 15–24%，因為少了「先回還在跑、等通知再開一輪」那一輪。
+- 專家的 token 雜訊大：parallel 關 fork 那組有一次專家用了 64,915（另外兩次約 1 萬），review 開 fork 那組有一次主 agent 沒派 reviewer（專家 0）。
+- 輸入建議（`prompt_suggestion`，每輪結束後畫面上的建議）每輪一次：開 fork 9 次合計約 78,800，關 fork 約 41,800，因為輪數少。
+- 合計（主 agent＋專家）：開 479,789、關 447,431（−7%）；加上輸入建議：開約 558,600、關約 489,200（−12%）。
+- 答對率兩組都是 9/9；第一輪就答對，開 fork 1/9、關 fork 9/9。答對秒數的中位數差不多（research 26→21、review 41→39、parallel 33→30）。
+- 限制：主 agent 用 Haiku，每格只有 3 次。使用者平常的主 agent 是 Opus，主 agent 的 token 比專家貴，省下的比例在費用上會更明顯，但沒有實測。
+
+2026-12-18：使用者決定裝在全域，已安裝並實測，結案。
+
+- 安裝：`~/.claude/settings.json` 的 `env` 加上 `"CLAUDE_CODE_FORK_SUBAGENT": "0"`，備份在 `~/.claude/backups/settings.json.before-fork-off-2026-12-18T15-41-39`。`install-status` 多一項 `settings.json env CLAUDE_CODE_FORK_SUBAGENT=0`（測試在 `test/install-status.test.ts`），12 項都是 ok。`global/README.md` 的安裝和復原各補一段，寫明 Ctrl+B 和不能用 `fork`。
+- 裝好後實測：測試程序用 `env -u` 拿掉這個變數，只靠 `settings.json`。research、review、parallel 各 2 次，6/6 第一輪答對，0/8 位專家在背景跑。主 agent 計費 input 平均 31,352、41,956、35,661，和量測時關 fork 那組一致。Ctrl+B 插話測試：專家改到背景，插話 4 秒就回，專家的結果之後照常交回。
+- `npm run verify`：153 項全過。

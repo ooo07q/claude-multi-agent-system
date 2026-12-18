@@ -33,6 +33,13 @@ ln -s "$PWD/global/skills/build-team" ~/.claude/skills/build-team
 
 再在 `~/.claude/settings.json` 加上 `"agent": "main"`，之後每個 session 都以主 agent 啟動。改之前先備份原檔。
 
+同一個檔的 `"env"` 再加上 `"CLAUDE_CODE_FORK_SUBAGENT": "0"`，關掉 fork 模式。互動模式預設把專家都派到背景，主 agent 只能先回「還在跑」，等完成通知再開一輪。關掉 fork 後，Agent 工具才有 `run_in_background`，主 agent 能照分派規則同步等專家交回，第一輪就答完。代價有兩個：
+
+- 專家跑的時候，你打的字會排隊，等它交回才處理。想邊等邊聊，就在那次派工時按 Ctrl+B，把它丟到背景。
+- 不能再用 `fork` 子 agent。
+
+量測見 `.scratch/global-team-system/issues/10-background-dispatch.md`。
+
 ## 檢查安裝
 
 裝好之後，或 repo 裡這些檔改過之後，從 repo 根目錄跑 `node tools/team-check/src/install-status.ts`。它會對照 `~/.claude` 裡每一份已安裝的檔和 repo 裡的來源，逐項印出 ok、stale（內容不同）或 missing。不對的那項會附上修正指令。這個指令只讀不寫；全部 ok 時 exit 0，否則 exit 1。CI 碰不到 `~/.claude`，所以這一步要在本機自己跑。
@@ -48,6 +55,7 @@ node src/cli.ts <一般資料夾> --tools --skill jev-effort-low,jev-effort-high
 ## 復原
 
 - 刪掉 `settings.json` 的 `"agent": "main"`，或用安裝前的備份蓋回去。
+- 刪掉 `settings.json` 的 `"env"` 裡的 `CLAUDE_CODE_FORK_SUBAGENT`，恢復 fork 模式。
 - 刪掉 `~/.claude/agents/` 下的 `main.md`、`writer.md`、`researcher.md`、`reviewer.md`。
 - 刪掉 `~/.claude/hooks/` 下的 `read_only_bash.py`、`read-only.sb`、`read-only.env`、`project_rules.py`，以及 `settings.json` 裡指向 `project_rules.py` 的 SubagentStart 項目。
 - 刪掉 symlink `~/.claude/skills/build-team`。

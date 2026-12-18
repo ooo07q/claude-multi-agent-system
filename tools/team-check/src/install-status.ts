@@ -30,6 +30,7 @@ export const ITEMS = {
   main: "agents/main.md",
   dispatch: "CLAUDE.md dispatch block",
   settings: "settings.json SubagentStart hook",
+  waitForExperts: "settings.json env CLAUDE_CODE_FORK_SUBAGENT=0",
   skill: "skills/build-team",
 };
 
@@ -65,6 +66,17 @@ function settingsState(text: string | undefined): State {
   }
 }
 
+/** Fork mode off is what lets interactive sessions wait for an expert (run_in_background: false). */
+function waitForExpertsState(text: string | undefined): State {
+  if (text === undefined) return "missing";
+  try {
+    const env = (JSON.parse(text) as { env?: Record<string, unknown> }).env;
+    return env?.CLAUDE_CODE_FORK_SUBAGENT === "0" ? "ok" : "missing";
+  } catch {
+    return "stale";
+  }
+}
+
 /** Every installed piece compared with its source in `repo`. */
 export function installStatus(repo: string = REPO, home: string = homedir()): Status[] {
   const claude = join(home, ".claude");
@@ -79,7 +91,9 @@ export function installStatus(repo: string = REPO, home: string = homedir()): St
   const main = renderMainAgentFile(source("tools", "team-check", "main-agent-tools.txt"), MAIN_DELEGATES);
   out.push(status(ITEMS.main, compare(read(join(claude, "agents", "main.md")), main), `node tools/team-check/src/generate-main.ts --delegates ${MAIN_DELEGATES.join(",")} --out ~/.claude/agents/main.md`));
   out.push(status(ITEMS.dispatch, dispatchState(read(join(claude, "CLAUDE.md")), source("global", "CLAUDE.md")), "node tools/team-check/src/install-dispatch.ts"));
-  out.push(status(ITEMS.settings, settingsState(read(join(claude, "settings.json"))), HOOK_RULES_INSTALL));
+  const settings = read(join(claude, "settings.json"));
+  out.push(status(ITEMS.settings, settingsState(settings), HOOK_RULES_INSTALL));
+  out.push(status(ITEMS.waitForExperts, waitForExpertsState(settings), `add "CLAUDE_CODE_FORK_SUBAGENT": "0" to "env" in ~/.claude/settings.json (global/README.md)`));
   const link = join(claude, "skills", "build-team");
   const linkState: State = !existsSync(link) ? "missing" : realpathSync(link) === realpathSync(join(repo, "global", "skills", "build-team")) ? "ok" : "stale";
   out.push(status(ITEMS.skill, linkState, `ln -sfn "$PWD/global/skills/build-team" ~/.claude/skills/build-team`));

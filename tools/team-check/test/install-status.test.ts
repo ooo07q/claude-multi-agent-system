@@ -18,7 +18,7 @@ function installedHome(t: TestContext): string {
   for (const name of Object.keys(HOOK_FILES)) copyFileSync(join(REPO, "global", "hooks", name), join(claude, "hooks", name));
   writeFileSync(join(claude, "agents", "main.md"), renderMainAgentFile(readFileSync(join(REPO, "tools", "team-check", "main-agent-tools.txt"), "utf8"), MAIN_DELEGATES));
   writeFileSync(join(claude, "CLAUDE.md"), installDispatchBlock("# my own rules\n", readFileSync(join(REPO, "global", "CLAUDE.md"), "utf8")));
-  writeFileSync(join(claude, "settings.json"), JSON.stringify(withProjectRulesHook({ agent: "main" }).settings));
+  writeFileSync(join(claude, "settings.json"), JSON.stringify(withProjectRulesHook({ agent: "main", env: { CLAUDE_CODE_FORK_SUBAGENT: "0" } }).settings));
   symlinkSync(join(REPO, "global", "skills", "build-team"), join(claude, "skills", "build-team"));
   return home;
 }
@@ -32,7 +32,7 @@ function statusOf(home: string, item: string) {
 test("a fresh install is all ok, and every piece README installs is checked", (t) => {
   const all = installStatus(REPO, installedHome(t));
   assert.deepEqual(all.filter((s) => s.state !== "ok"), []);
-  assert.equal(all.length, AGENTS.length + Object.keys(HOOK_FILES).length + 4);
+  assert.equal(all.length, AGENTS.length + Object.keys(HOOK_FILES).length + 5);
 });
 
 test("an agent file that differs from the repo is stale, with the copy command as fix", (t) => {
@@ -59,6 +59,18 @@ test("missing pieces are missing: hook script, settings entry, skill link", (t) 
   assert.match(statusOf(home, ITEMS.hook("project_rules.py")).fix ?? "", /install-project-rules-hook/);
   assert.equal(statusOf(home, ITEMS.settings).state, "missing");
   assert.equal(statusOf(home, ITEMS.skill).state, "missing");
+});
+
+test("settings.json without fork mode turned off is missing the wait-for-experts setting, and says how to add it", (t) => {
+  const home = installedHome(t);
+  const path = join(home, ".claude", "settings.json");
+  const settings = JSON.parse(readFileSync(path, "utf8"));
+  writeFileSync(path, JSON.stringify({ ...settings, env: { OTHER: "1" } }));
+  const s = statusOf(home, ITEMS.waitForExperts);
+  assert.equal(s.state, "missing");
+  assert.match(s.fix ?? "", /CLAUDE_CODE_FORK_SUBAGENT/);
+  writeFileSync(path, JSON.stringify({ ...settings, env: { CLAUDE_CODE_FORK_SUBAGENT: "1" } }));
+  assert.equal(statusOf(home, ITEMS.waitForExperts).state, "missing");
 });
 
 test("a settings.json that is not valid JSON is reported stale instead of crashing the check", (t) => {
