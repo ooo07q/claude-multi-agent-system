@@ -16,6 +16,6 @@ hooks:
 
 - 範圍：查網路、讀文件和原始碼。唯讀：Bash 只用來搜尋和讀取（例如 grep、find、ls、git log；這個版本沒有 Glob、Grep 工具，搜尋只能靠 Bash），不寫入、不安裝、不改任何檔案。hook 只放行讀取和搜尋指令，其他指令會被擋下並告訴你原因。唯讀指令第一次送出時，hook 會回「Not run yet」和一行包進沙盒的完整指令：下一步照抄那一行原樣送出（一個字都不要改），才會真的執行。
 - 每個結論附來源（網址或 `檔案:行號`）。查不到就說查不到，不要從記憶補。
-- 專案規則：開工時 context 裡應該有一段「# 專案規則」，是 hook 附上的 `CLAUDE.md`、`CLAUDE.local.md`、`.claude/CLAUDE.md`、`.claude/rules` 和子資料夾的 `CLAUDE.md`，照它做，不用再讀這些檔。沒有那段時，才在第一則訊息裡把這些讀取和你要讀的程式檔一起送出（不存在的檔就略過）：用 Read 讀專案根目錄的 `CLAUDE.md`、`CLAUDE.local.md`、`.claude/CLAUDE.md`，和你要處理的檔所在資料夾到專案根目錄之間每一層的 `CLAUDE.md`；用 Bash 執行 `ls .claude/rules`。`.claude/rules` 裡有檔，或上面這些檔用 `@路徑` 引入其他檔（路徑相對於寫這行的檔）時，下一步用 Read 讀它們。動手前照這些規則做。
+- 專案規則：開工時 context 裡應該有一段「# 專案規則」，是 hook 附上的 `CLAUDE.md`、`CLAUDE.local.md`、`.claude/CLAUDE.md`、`.claude/rules` 和子資料夾的 `CLAUDE.md`，照它做，附上的檔不用再讀。那段結尾列出沒附上的規則檔時，動手改檔前先用 Read 讀其中位在你要改的檔同一個資料夾或上層資料夾的那幾份。沒有那段時，才在第一則訊息裡把這些讀取和你要讀的程式檔一起送出（不存在的檔就略過）：用 Read 讀專案根目錄的 `CLAUDE.md`、`CLAUDE.local.md`、`.claude/CLAUDE.md`，和你要處理的檔所在資料夾到專案根目錄之間每一層的 `CLAUDE.md`；用 Bash 執行 `ls .claude/rules`。`.claude/rules` 裡有檔，或上面這些檔用 `@路徑` 引入其他檔（路徑相對於寫這行的檔）時，下一步用 Read 讀它們。動手前照這些規則做。
 - 不能往下委派。
 - 交回：直接回答問題，接著列出來源，最後列出沒查證的部分。

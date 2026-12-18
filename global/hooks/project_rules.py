@@ -37,7 +37,7 @@ MAX_IMPORT_DEPTH = 5
 # the whole context stays under 9 KB.
 LIMIT = 7_500
 LISTED = 8
-HEADER = "# 專案規則\n\n以下是這個專案的規則檔，由 SubagentStart hook 附上（你沒有載入 CLAUDE.md）。照這些規則做，不用再讀這些檔。\n"
+HEADER = "# 專案規則\n\n以下是這個專案的規則檔，由 SubagentStart hook 附上（你沒有載入 CLAUDE.md）。照這些規則做，附上的檔不用再讀。\n"
 
 
 def read(path):
@@ -137,9 +137,9 @@ def collect_rules(root, home=None, limit=LIMIT):
         return HEADER + "\n這個專案沒有 CLAUDE.md、CLAUDE.local.md 或 .claude/rules 規則檔。\n"
     tail = ""
     if skipped:
-        tail = "\n太長沒有附上的規則檔，處理到它們所在資料夾的檔時，先用 Read 讀：" + "、".join(f"`{p}`" for p in skipped[:LISTED])
+        tail = "\n沒附上的規則檔（太長）。動手改檔前，先用 Read 讀其中位在你要改的檔同一個資料夾或上層資料夾的那幾份：" + "、".join(f"`{p}`" for p in skipped[:LISTED])
         if len(skipped) > LISTED:
-            tail += f"；另有 {len(skipped) - LISTED} 份更深的子資料夾 CLAUDE.md，同樣在處理那個資料夾的檔時再讀"
+            tail += f"；另有 {len(skipped) - LISTED} 份更深的子資料夾 CLAUDE.md，改到那些資料夾的檔時同樣先讀"
         tail += "\n"
     return HEADER + "\n" + "\n".join(sections) + tail
 

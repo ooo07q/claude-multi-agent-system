@@ -104,7 +104,7 @@ class CollectRules(unittest.TestCase):
         text = collect_rules(self.root)
         self.assertIn("團隊", text)
         self.assertNotIn("舊副本", text)
-        listed = text.split("先用 Read 讀：")[1]
+        listed = text.split("那幾份：")[1]
         self.assertLess(listed.index("`App/AGENTS.md`"), listed.index("`archive/old/CLAUDE.md`"))
 
 

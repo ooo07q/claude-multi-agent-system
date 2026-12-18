@@ -451,7 +451,7 @@ const code = (items: string[]) => items.map((s) => `\`${s}\``).join("、");
  * expert's context and it reads nothing (8.9).
  */
 export const READ_PROJECT_RULES =
-  "- 專案規則：開工時 context 裡應該有一段「# 專案規則」，是 hook 附上的 `CLAUDE.md`、`CLAUDE.local.md`、`.claude/CLAUDE.md`、`.claude/rules` 和子資料夾的 `CLAUDE.md`，照它做，不用再讀這些檔。" +
+  "- 專案規則：開工時 context 裡應該有一段「# 專案規則」，是 hook 附上的 `CLAUDE.md`、`CLAUDE.local.md`、`.claude/CLAUDE.md`、`.claude/rules` 和子資料夾的 `CLAUDE.md`，照它做，附上的檔不用再讀。那段結尾列出沒附上的規則檔時，動手改檔前先用 Read 讀其中位在你要改的檔同一個資料夾或上層資料夾的那幾份。" +
   "沒有那段時，才在第一則訊息裡把這些讀取和你要讀的程式檔一起送出（不存在的檔就略過）：用 Read 讀專案根目錄的 `CLAUDE.md`、`CLAUDE.local.md`、`.claude/CLAUDE.md`，" +
   "和你要處理的檔所在資料夾到專案根目錄之間每一層的 `CLAUDE.md`；用 Bash 執行 `ls .claude/rules`。" +
   "`.claude/rules` 裡有檔，或上面這些檔用 `@路徑` 引入其他檔（路徑相對於寫這行的檔）時，下一步用 Read 讀它們。動手前照這些規則做。";
