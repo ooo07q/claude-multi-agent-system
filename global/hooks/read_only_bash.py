@@ -3,12 +3,13 @@
 
 Lets a Bash command through only when every part of it is a known read or
 search command; with --tests, common test and typecheck runners are allowed
-too; with --web-access, the web-access skill's read-only scripts and curl
-calls to its local browser proxy are allowed too. Anything else is blocked
-with exit code 2, and the reason goes back to the expert. A command that passes must run inside macOS sandbox-exec,
-which refuses file writes outside the temp folders and tool caches, so even
-code a test run executes cannot change the project. The hook does not wrap the
-command itself (auto mode will not run a command a hook rewrote): it blocks the
+too; with --web-access, the web-access skill's read-only scripts, curl calls
+to the allowed paths of its local browser proxy, and plain GET to public web
+pages are allowed too. Anything else is blocked with exit code 2, and the
+reason goes back to the expert. A command that passes must run inside macOS
+sandbox-exec, which refuses file writes outside the temp folders and tool
+caches, so even code a test run executes cannot change the project. The hook
+does not wrap the command itself (auto mode will not run a command a hook rewrote): it blocks the
 plain command and tells the expert the wrapped one to send, then lets exactly
 that wrapped form through for the session's own permission check.
 
@@ -17,11 +18,13 @@ Hook input (stdin): {"tool_name": "Bash", "tool_input": {"command": "..."}}
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
 import shlex
 import sys
+from urllib.parse import parse_qs, urlsplit
 
 READ_COMMANDS = {
     "cat", "head", "tail", "less", "wc", "ls", "tree", "pwd", "cd", "file", "stat", "du",
@@ -49,13 +52,18 @@ WRITE_OPTIONS = {
 }
 # Options that make a test runner change files (fixes, snapshot updates).
 RUNNER_WRITE_OPTIONS = ("--fix", "-u", "--update-snapshot", "--updateSnapshot", "--snapshot-update", "--write")
-# web-access skill (--web-access): its scripts that only read, and its local CDP proxy.
+# web-access skill (--web-access): its scripts that only read, and its local CDP proxy. The proxy runs outside
+# the sandbox, so every proxy call is checked by path: /screenshot with ?file= writes any file, /setFiles uploads
+# local files to a page, /shutdown stops the service the main agent shares.
 WEB_ACCESS_SCRIPT = re.compile(
-    r"^(~|/Users/[^/]+)/\.claude/plugins/cache/web-access/web-access/[^/]+/scripts/(check-deps|find-url|match-site)\.mjs$")
-PROXY_URL = re.compile(r"^https?://(localhost|127\.0\.0\.1):3456(/|$)")
-WEB_URL = re.compile(r"^https?://")
-CURL_FLAGS = {"-s", "-S", "-sS", "-Ss", "--silent", "--show-error", "-f", "--fail", "-G", "--get", "-L", "--location",
-              "--compressed", "-i", "--include", "-I", "--head", "-k"}
+    r"^(~|" + re.escape(os.path.expanduser("~")) + r")/\.claude/plugins/cache/web-access/web-access/"
+    r"\d+\.\d+\.\d+/scripts/(check-deps|find-url|match-site)\.mjs$")
+PROXY_HOSTS = {"localhost", "127.0.0.1"}
+PROXY_PORT = 3456
+PROXY_PATHS = {"/health", "/targets", "/new", "/close", "/navigate", "/back", "/eval", "/scroll", "/info",
+               "/click", "/clickAt", "/clickXY", "/frames", "/screenshot"}
+CURL_FLAGS = {"-s", "-S", "-sS", "-Ss", "--silent", "--show-error", "-f", "--fail", "--compressed",
+              "-i", "--include", "-I", "--head"}
 CURL_VALUE_OPTIONS = {"-H", "--header", "-m", "--max-time", "-A", "--user-agent", "--connect-timeout"}
 CURL_SEND_OPTIONS = {"-X", "--request", "-d", "--data", "--data-raw", "--data-urlencode", "--data-binary"}
 # sed commands that write a file or run a shell: w/W/e as a command, or a w/e flag on s///.
@@ -67,20 +75,62 @@ def judge_command(command: str, tests: bool, web: bool = False) -> str | None:
     if re.search(r"\$\(|`|<\(|>\(", command):
         return "command substitution is not allowed"
     command = HARMLESS_REDIRECTS.sub(" ", command)
-    if ">" in command:
-        return "writing to a file with > is not allowed"
-    for part in re.split(r"&&|\|\||[;|&\n]", command):
+    parts, reason = split_parts(command)
+    if reason:
+        return reason
+    for part in parts:
         try:
             words = shlex.split(part)
         except ValueError:
             return f"cannot parse: {part.strip()}"
+        assigned = False
         while words and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]):
-            words = words[1:]  # leading VAR=value
+            words, assigned = words[1:], True  # leading VAR=value
+        if web and words and words[0] in ("curl", "node"):
+            # bash expands after this check, so what runs must be exactly what was judged
+            if assigned:
+                return f"setting variables before {words[0]} is not allowed (NODE_OPTIONS and the like run code)"
+            if "$" in part:
+                return f"$ in a {words[0]} command is not allowed: bash would expand it after this check"
         if words:
             reason = judge_simple(words, tests, web)
             if reason:
                 return reason
     return None
+
+
+def split_parts(command: str) -> tuple[list[str], str | None]:
+    """The simple commands between unquoted ; | & && || and newlines; an unquoted > is a write."""
+    parts, cur, quote, i = [], [], None, 0
+    while i < len(command):
+        c = command[i]
+        if quote == "'":
+            cur.append(c)
+            quote = None if c == "'" else quote
+        elif c == "\\" and i + 1 < len(command):
+            cur.append(command[i:i + 2])
+            i += 2
+            continue
+        elif quote == '"':
+            cur.append(c)
+            quote = None if c == '"' else quote
+        elif c in "'\"":
+            quote = c
+            cur.append(c)
+        elif c == ">":
+            return [], "writing to a file with > is not allowed"
+        elif c in ";|&\n":
+            parts.append("".join(cur))
+            cur = []
+            if command[i:i + 2] in ("&&", "||"):
+                i += 1
+        else:
+            cur.append(c)
+        i += 1
+    if quote:
+        return [], "cannot parse: a quote is not closed"
+    parts.append("".join(cur))
+    return parts, None
 
 
 def judge_simple(words: list[str], tests: bool, web: bool = False) -> str | None:
@@ -120,27 +170,62 @@ def judge_simple(words: list[str], tests: bool, web: bool = False) -> str | None
 
 
 def judge_curl(args: list[str]) -> str | None:
-    """curl may call the local web-access proxy with any method, and read other web pages with plain GET."""
+    """curl may call the allowed paths of the local web-access proxy, and read public web pages with plain GET."""
     urls, sends, i = [], False, 0
     while i < len(args):
-        a = args[i]
+        a, value = args[i], (args[i + 1] if i + 1 < len(args) else "")
         if a in CURL_FLAGS:
             i += 1
         elif a in CURL_VALUE_OPTIONS:
+            if value.startswith("@"):
+                return f"curl {a} @file sends a local file"
             i += 2
         elif a in CURL_SEND_OPTIONS:
-            if a not in ("-X", "--request") and args[i + 1:i + 2] and args[i + 1].startswith("@"):
+            if a in ("-d", "--data", "--data-binary") and value.startswith("@"):
                 return "curl reading a request body from a file is not allowed"
+            if a == "--data-urlencode" and re.match(r"^[^=]*@", value):
+                return "curl --data-urlencode name@file sends a local file"
             sends, i = True, i + 2
         elif a.startswith("-"):
-            return f"curl {a} is not allowed (it can write files or change what curl does)"
+            return f"curl {a} is not allowed (it can write files, follow redirects or change what curl does)"
         else:
             urls.append(a)
             i += 1
-    if not urls or not all(WEB_URL.match(u) for u in urls):
+    if not urls:
+        return "curl needs a URL"
+    for u in urls:
+        reason = judge_url(u, sends)
+        if reason:
+            return reason
+    return None
+
+
+def judge_url(url: str, sends: bool) -> str | None:
+    if re.search(r"[{}\[\]\s]", url):
+        return "curl would expand {} or [] in a URL as a pattern"
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return f"cannot parse URL: {url}"
+    host = parts.hostname or ""
+    if parts.scheme not in ("http", "https") or not host:
         return "curl needs http(s) URLs"
-    if sends and not all(PROXY_URL.match(u) for u in urls):
+    if host in PROXY_HOSTS and port == PROXY_PORT:
+        if parts.path not in PROXY_PATHS:
+            return f"web-access proxy path {parts.path or '/'} is not allowed"
+        if parts.path == "/screenshot" and ("file" in parse_qs(parts.query) or sends):
+            return "/screenshot may only return the image; its file= writes a file outside the sandbox"
+        return None
+    if sends:
         return "curl may send data only to the web-access proxy on localhost:3456"
+    if host in PROXY_HOSTS or host.endswith(".localhost") or re.fullmatch(r"(0x)?[0-9a-f.]+", host):
+        try:
+            address = ipaddress.ip_address(host)
+        except ValueError:
+            return f"curl to {host} is not allowed: only public web pages and the web-access proxy"
+        if not address.is_global:
+            return f"curl to {host} is not allowed: only public web pages and the web-access proxy"
     return None
 
 

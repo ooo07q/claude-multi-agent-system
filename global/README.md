@@ -7,7 +7,7 @@
 - `agents/writer.md`、`researcher.md`、`reviewer.md`：三位**通用專家**。各自只有最小工具，不含 `Agent`，也不設 memory。researcher 和 reviewer 用 Sonnet；writer 負責寫稿，用 Haiku（ADR 0004）。
   - researcher 和 reviewer 設了 `omitClaudeMd: true`。它們的回報只交給主 agent，用不到全域 CLAUDE.md 的寫作規則，所以不載入。專案規則由 `hooks/project_rules.py` 在它們開工時附上。沒裝這支 hook 時，它們照專家檔裡那一行，自己讀專案規則。規則一樣守得住，只是慢一點（實測見 `docs/research/token-cost.md` 第 8 節）。
   - writer 要照寫作規則寫，所以照常載入 CLAUDE.md。
-- `hooks/read_only_bash.py`：researcher 和 reviewer 的 Bash 守門 hook。只放行讀取和搜尋的指令；reviewer 另外放行測試指令（`--tests`）；researcher 另外放行 web-access skill 的唯讀腳本、對本機 `localhost:3456` 的 `curl`，和一般網頁的 GET（`--web-access`）；其他一律擋下。
+- `hooks/read_only_bash.py`：researcher 和 reviewer 的 Bash 守門 hook。只放行讀取和搜尋的指令；reviewer 另外放行測試指令（`--tests`）；researcher 另外放行 web-access skill 的唯讀腳本、對本機 `localhost:3456` 白名單路徑的 `curl`，和公開網頁的 GET（`--web-access`；那個服務在沙盒外，所以 `/screenshot?file=`、`/setFiles`、`/shutdown` 一律擋）；其他一律擋下。
   - 唯讀指令要包進 macOS `sandbox-exec` 執行，設定在 `hooks/read-only.sb`。可寫的地方只有暫存資料夾、`~/.npm` 和 `~/Library/Caches`，所以連執行專案測試程式時，也改不了專案。
   - hook 不自己改寫指令。auto mode 會拒絕被 hook 改寫過的指令，所以 hook 先擋下原指令，回給專家一行包好的完整指令。專家原樣重送後才放行，交給 session 自己的權限檢查，auto mode 也看得到真正執行的指令。代價是每個指令多一輪。
   - Rust 的 build 輸出（`CARGO_TARGET_DIR`）、Python bytecode 和 pytest 快取，會改寫到暫存區（`hooks/read-only.env`）。其他一定要寫進專案的測試（例如覆蓋率報告）會出現 `EPERM`。reviewer 會回報成「跑不了」，而不是測試失敗。
