@@ -124,13 +124,18 @@ class JudgeCommand(unittest.TestCase):
             "curl -s http://169.254.169.254/latest/meta-data",
             "curl -s http://2130706433/",
             "curl -k https://example.com",
+            "curl -s 'http://localhost.:3456/screenshot?target=ID&file=/Users/x/a'",
+            "curl -s 'http://localtest.me:3456/screenshot?target=ID&file=/Users/x/a'",
+            "NODE_OPTIONS=--import=x; node ~/.claude/plugins/cache/web-access/web-access/2.6.0/scripts/check-deps.mjs",
+            "node '~/.claude/plugins/cache/web-access/web-access/2.6.0/scripts/check-deps.mjs\n'",
         ]:
             self.assertIsNotNone(judge_command(command, tests=False, web=True), command)
 
     def test_quotes_keep_operators_inside_one_command(self):
         for command in ["grep -n 'a|b' f", "grep -n 'x > y' f", "grep -n 'a;b&c' f", 'grep "a|b" f']:
             self.assertIsNone(judge_command(command, tests=False), command)
-        for command in ["grep 'a' f > out", "grep 'a' f; rm f", "grep 'unclosed f"]:
+        for command in ["grep 'a' f > out", "grep 'a' f; rm f", "grep 'unclosed f",
+                        "ls $'\\'' ; git push origin main #'", "cat $'\\'' > f #'", 'ls $"x" ; rm f']:
             self.assertIsNotNone(judge_command(command, tests=False), command)
 
 

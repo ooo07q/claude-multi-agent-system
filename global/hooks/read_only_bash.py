@@ -74,6 +74,8 @@ def judge_command(command: str, tests: bool, web: bool = False) -> str | None:
     """None if the command only reads; otherwise the reason it is blocked."""
     if re.search(r"\$\(|`|<\(|>\(", command):
         return "command substitution is not allowed"
+    if re.search(r"\$['\"]", command):
+        return "$'...' and $\"...\" quoting is not allowed: the quote check cannot follow it"
     command = HARMLESS_REDIRECTS.sub(" ", command)
     parts, reason = split_parts(command)
     if reason:
@@ -86,10 +88,10 @@ def judge_command(command: str, tests: bool, web: bool = False) -> str | None:
         assigned = False
         while words and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]):
             words, assigned = words[1:], True  # leading VAR=value
+        if web and assigned:
+            return "setting shell variables is not allowed here (NODE_OPTIONS and the like run code)"
         if web and words and words[0] in ("curl", "node"):
             # bash expands after this check, so what runs must be exactly what was judged
-            if assigned:
-                return f"setting variables before {words[0]} is not allowed (NODE_OPTIONS and the like run code)"
             if "$" in part:
                 return f"$ in a {words[0]} command is not allowed: bash would expand it after this check"
         if words:
@@ -135,7 +137,7 @@ def split_parts(command: str) -> tuple[list[str], str | None]:
 
 def judge_simple(words: list[str], tests: bool, web: bool = False) -> str | None:
     name, args = words[0], words[1:]
-    if web and name == "node" and args and WEB_ACCESS_SCRIPT.match(args[0]):
+    if web and name == "node" and args and WEB_ACCESS_SCRIPT.fullmatch(args[0]):
         return None
     if web and name == "curl":
         return judge_curl(args)
@@ -208,7 +210,7 @@ def judge_url(url: str, sends: bool) -> str | None:
         port = parts.port
     except ValueError:
         return f"cannot parse URL: {url}"
-    host = parts.hostname or ""
+    host = (parts.hostname or "").rstrip(".")
     if parts.scheme not in ("http", "https") or not host:
         return "curl needs http(s) URLs"
     if host in PROXY_HOSTS and port == PROXY_PORT:
@@ -219,6 +221,8 @@ def judge_url(url: str, sends: bool) -> str | None:
         return None
     if sends:
         return "curl may send data only to the web-access proxy on localhost:3456"
+    if port not in (None, 80, 443):
+        return f"curl to port {port} is not allowed: only public web pages on 80 or 443"
     if host in PROXY_HOSTS or host.endswith(".localhost") or re.fullmatch(r"(0x)?[0-9a-f.]+", host):
         try:
             address = ipaddress.ip_address(host)
