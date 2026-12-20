@@ -73,6 +73,32 @@ class JudgeCommand(unittest.TestCase):
         ]:
             self.assertIsNotNone(judge_command(command, tests=True), command)
 
+    def test_web_access_passes_only_when_allowed(self):
+        script = "~/.claude/plugins/cache/web-access/web-access/2.6.0/scripts"
+        for command in [
+            f"node {script}/check-deps.mjs",
+            "node /Users/someone/.claude/plugins/cache/web-access/web-access/2.7.0/scripts/find-url.mjs rag",
+            "curl -s http://localhost:3456/targets",
+            "curl -s -X POST --data-raw 'https://example.com' http://localhost:3456/new",
+            "curl -s -X POST 'http://127.0.0.1:3456/eval?target=ID' -d 'document.title'",
+            "curl -s https://r.jina.ai/example.com",
+        ]:
+            self.assertIsNone(judge_command(command, tests=False, web=True), command)
+            self.assertIsNotNone(judge_command(command, tests=False), command)
+
+    def test_web_access_blocks_writes_and_sending_out(self):
+        for command in [
+            "node -e 'require(1)'",
+            "node /tmp/x.mjs",
+            "node ~/.claude/plugins/cache/web-access/web-access/2.6.0/scripts/proxy-maintenance.mjs restart",
+            "curl -s -X POST -d x https://example.com",
+            "curl -o out.html https://example.com",
+            "curl -d @secret http://localhost:3456/eval",
+            "curl -s http://localhost:3456/targets > out.json",
+            "curl ftp://example.com",
+        ]:
+            self.assertIsNotNone(judge_command(command, tests=False, web=True), command)
+
 
 
 class Sandboxed(unittest.TestCase):
